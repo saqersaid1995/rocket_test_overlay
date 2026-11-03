@@ -9,7 +9,11 @@
 (function () {
   "use strict";
   const players = {};
-  const LIVE_LAG = 0.35;   // seconds behind the newest frame before jumping forward
+  // Staying live without jumps: a little behind the newest frame the video plays
+  // slightly faster to catch up (no skipped frames). It only jumps when it is far
+  // behind (e.g. the tab was in the background), and then to a key frame.
+  const TARGET_LAG = 0.3;  // seconds behind the newest frame we aim for
+  const JUMP_LAG = 3;      // seconds behind before reconnecting instead of catching up
   const KEEP = 6;          // seconds of video kept in memory behind the playhead
 
   function concat(chunks) {
@@ -80,7 +84,17 @@
       const b = v.buffered;
       if (b.length) {
         const end = b.end(b.length - 1);
-        if (end - v.currentTime > LIVE_LAG) v.currentTime = Math.max(b.start(b.length - 1), end - 0.05);
+        const lag = end - v.currentTime;
+        const last = b.start(b.length - 1);
+        if (v.currentTime < last && !this.inRange(v.currentTime)) {
+          v.currentTime = last;                                  // stuck in a gap: go to the next piece
+        } else if (lag > JUMP_LAG) {
+          return this.restart(0);                                // far behind: reconnect at the latest key frame
+        } else {
+          // catch up smoothly: up to 25 % faster, back to normal speed near the live edge
+          const rate = lag > TARGET_LAG * 2 ? 1 + Math.min(0.25, (lag - TARGET_LAG) * 0.25) : 1;
+          if (Math.abs(v.playbackRate - rate) > 0.01) v.playbackRate = rate;
+        }
         if (v.currentTime - b.start(0) > KEEP * 2) {
           try { sb.remove(b.start(0), v.currentTime - KEEP); return; } catch (e) { /* retry later */ }
         }
@@ -101,6 +115,12 @@
       if (v.paused) v.play().catch(() => {});
     }
 
+    inRange(t) {
+      const b = this.video.buffered;
+      for (let i = 0; i < b.length; i++) if (t >= b.start(i) && t <= b.end(i)) return true;
+      return false;
+    }
+
     stop() {
       this.running = false;
       if (this.ctrl) this.ctrl.abort();
@@ -109,11 +129,11 @@
       if (this.video.src) { URL.revokeObjectURL(this.video.src); this.video.removeAttribute("src"); this.video.load(); }
     }
 
-    restart() {
+    restart(delay = 1500) {
       if (!this.running) return;
       this.stop();
       clearTimeout(this.retry);
-      this.retry = setTimeout(() => this.start(), 1500);
+      this.retry = setTimeout(() => this.start(), delay);
     }
 
     useFallback() {
