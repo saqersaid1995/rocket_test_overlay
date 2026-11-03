@@ -43,6 +43,14 @@ def _input_args(url: str) -> list[str]:
 _NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
 
+def _drain(stream, tail: list) -> None:
+    for raw in iter(stream.readline, b""):
+        line = raw.decode(errors="replace").strip()
+        if line:
+            tail.append(line)
+            del tail[:-20]
+
+
 class Camera:
     def __init__(self, cfg: dict):
         self.id = cfg["id"]
@@ -60,6 +68,7 @@ class Camera:
         self._rec_file: Path | None = None
         self._rec_started = 0.0
         self._stop = threading.Event()
+        self._hw = True
         self.status = "STARTING" if self.enabled else "DISABLED"
         self.error: str | None = None
 
@@ -83,21 +92,29 @@ class Camera:
                 self.status, self.error = "ERROR", "FFmpeg not found (pip install imageio-ffmpeg)"
                 self._stop.wait(10)
                 continue
+            # decode on the graphics card when there is one (4K H.265 is too heavy for the CPU alone);
+            # falls back to CPU decoding if the card cannot do it.
+            hw = ["-hwaccel", "auto"] if self._hw and self.preview_url.startswith("rtsp://") else []
             cmd = [exe, "-hide_banner", "-loglevel", "error", "-fflags", "nobuffer", "-flags", "low_delay",
-                   *_input_args(self.preview_url), "-an",
+                   "-threads", "0", *hw, *_input_args(self.preview_url), "-an",
                    "-vf", f"fps={self.preview_fps}" + (f",scale={self.preview_width}:-2" if self.preview_width > 0 else ""),
-                   "-q:v", "6", "-f", "mjpeg", "pipe:1"]
+                   "-threads", "0", "-q:v", "6", "-f", "mjpeg", "pipe:1"]
             started = time.time()
             try:
                 self._preview_proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                                       stdin=subprocess.DEVNULL, creationflags=_NO_WINDOW)
+                tail: list[str] = []
+                drain = threading.Thread(target=_drain, args=(self._preview_proc.stderr, tail), daemon=True)
+                drain.start()   # keep stderr flowing so FFmpeg never blocks on warnings
                 self._read_mjpeg(self._preview_proc)
-                err = self._preview_proc.stderr.read().decode(errors="replace").strip().splitlines()
-                self.error = err[-1] if err else "stream ended"
+                drain.join(2)
+                self.error = tail[-1] if tail else "stream ended"
             except OSError as exc:
                 self.error = str(exc)
             if self._stop.is_set():
                 break
+            if hw and self.status != "LIVE":   # never got a picture with the graphics card: use the CPU
+                self._hw = False
             if self.status != "OFFLINE":
                 events.log("CAMERA", f"{self.name} preview lost: {self.error}", "WARN")
             self.status = "OFFLINE"
