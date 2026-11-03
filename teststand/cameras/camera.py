@@ -69,6 +69,9 @@ class Camera:
         self._rec_started = 0.0
         self._stop = threading.Event()
         self._hw = True
+        self._fps_n = 0
+        self._fps_t0 = time.time()
+        self.fps = 0.0
         self.status = "STARTING" if self.enabled else "DISABLED"
         self.error: str | None = None
 
@@ -136,8 +139,13 @@ class Camera:
                         buf = b""
                     break
                 frame, buf = buf[start:end + 2], buf[end + 2:]
+                now = time.time()
+                self._fps_n += 1
+                if now - self._fps_t0 >= 3:
+                    self.fps = round(self._fps_n / (now - self._fps_t0), 1)
+                    self._fps_n, self._fps_t0 = 0, now
                 with self._frame_cond:
-                    self._frame, self._frame_t = frame, time.time()
+                    self._frame, self._frame_t = frame, now
                     self._frame_cond.notify_all()
                 if self.status != "LIVE":
                     self.status, self.error = "LIVE", None
@@ -200,7 +208,7 @@ class Camera:
         rec_failed = self._rec_proc is not None and self._rec_proc.poll() is not None
         error = re.sub(r"//[^/@\s]+@", "//****@", self.error) if self.error else None
         return {"id": self.id, "name": self.name, "status": status, "error": error,
-                "recording": self.recording, "record_failed": rec_failed,
+                "recording": self.recording, "record_failed": rec_failed, "fps": self.fps,
                 "record_s": round(time.time() - self._rec_started) if self.recording else None}
 
 
