@@ -146,23 +146,24 @@ def create_app(system) -> Flask:
         return ok()
 
     # ----- cameras -----
+    @app.get("/camera/<cam_id>.mp4")
+    def camera_mp4(cam_id: str):
+        """Live camera video, unchanged, as fragmented MP4 for the browser (graphics card decode)."""
+        cam = system.cameras.cameras.get(cam_id)
+        if cam is None:
+            abort(404)
+        return Response(cam.stream_mp4(), mimetype="video/mp4",
+                        headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
+
     @app.get("/camera/<cam_id>.mjpg")
     def camera_stream(cam_id: str):
+        """Fallback picture stream (JPEG) for a browser that cannot play the camera codec."""
         cam = system.cameras.cameras.get(cam_id)
         if cam is None:
             abort(404)
 
         def gen():
-            last = 0.0
-            idle_since = time.time()
-            while True:
-                frame, t = cam.wait_frame(last, timeout=2.0)
-                if frame is None or t == last:
-                    if time.time() - idle_since > 20:
-                        return  # camera down: free this thread; the page reconnects by itself
-                    continue
-                idle_since = time.time()
-                last = t
+            for frame in cam.stream_mjpeg():
                 yield (b"--frame\r\nContent-Type: image/jpeg\r\nContent-Length: "
                        + str(len(frame)).encode() + b"\r\n\r\n" + frame + b"\r\n")
 

@@ -168,6 +168,7 @@
       shown++;
       const ok = c.status === "LIVE";
       if (ok) live++;
+      if (window.CamPlayer) CamPlayer.update(c);
       fig.classList.toggle("off", !ok);
       fig.querySelector(".cam-err").textContent = c.error ? c.error : `Status: ${c.status.toLowerCase()}.`;
       const st = fig.querySelector(".cam-status");
@@ -500,10 +501,6 @@
     $("note").value = "";
   });
 
-  // camera images reconnect by themselves
-  document.querySelectorAll(".cam img").forEach((img) => {
-    img.addEventListener("error", () => setTimeout(() => (img.src = img.dataset.src + "?t=" + Date.now()), 3000));
-  });
 
   // ---------------- updates + power ----------------
   const updModal = $("update-modal"), updBody = $("upd-body"), updApply = $("upd-apply");

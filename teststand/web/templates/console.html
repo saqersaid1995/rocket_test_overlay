@@ -38,7 +38,8 @@
     <div class="stage-cams cameras" id="cameras-panel" style="--n: {{ [shown|length, 1]|max }}">
       {% for cam in shown %}
       <figure class="cam" id="cam-{{ cam.id }}">
-        <img src="/camera/{{ cam.id }}.mjpg" alt="{{ cam.name }} live picture" data-src="/camera/{{ cam.id }}.mjpg">
+        <video muted autoplay playsinline disablepictureinpicture aria-label="{{ cam.name }} live picture" data-id="{{ cam.id }}"></video>
+        <img alt="{{ cam.name }} live picture" data-src="/camera/{{ cam.id }}.mjpg" hidden>
         <figcaption><span class="cam-status">–</span><b>{{ cam.name }}</b></figcaption>
         <div class="cam-off"><b>{{ cam.name }}: no picture</b><span class="cam-err"></span><a href="/settings#cameras">Camera settings</a></div>
       </figure>
@@ -179,6 +180,7 @@
 
 <script>window.TS = {{ {"hold_s": cfg.ignition.hold_to_start_s, "alarm": cfg.pressure.alarm_bar, "max": cfg.pressure.max_expected_bar, "countdown_s": cfg.ignition.countdown_s} | tojson }};</script>
 {{ ui.shell_script() }}
+<script src="{{ url_for('static', filename='camplayer.js') }}"></script>
 <script src="{{ url_for('static', filename='console.js') }}"></script>
 </body>
 </html>

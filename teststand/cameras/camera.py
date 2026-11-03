@@ -4,7 +4,8 @@ Each camera runs in its own FFmpeg processes, completely outside the Python
 process that handles pressure and ignition. If a camera freezes, crashes or
 disconnects, only that camera's picture is affected; it restarts by itself.
 
-  preview   FFmpeg → small MJPEG frames → shown on the console (url / preview_url)
+  preview   FFmpeg stream copy → fragmented MP4 → the browser plays it on the graphics
+            card at full resolution and frame rate (url / preview_url)
   record    FFmpeg stream copy (no re-encoding, full quality) → .mkv file (record_url)
 
 .mkv is used because it stays readable even if the recording is cut off.
@@ -19,6 +20,7 @@ import time
 from pathlib import Path
 
 from .. import events
+from . import fmp4
 
 
 def ffmpeg_path() -> str | None:
@@ -60,7 +62,11 @@ class Camera:
         self.preview_fps = int(cfg.get("preview_fps", 10))
         self.preview_width = int(cfg.get("preview_width", 640))   # 0 = full camera resolution
         self.enabled = bool(cfg.get("enabled", True))
-        self._frame: bytes | None = None
+        self._init: bytes | None = None      # MP4 init segment (ftyp + moov)
+        self._gop: list[bytes] = []           # fragments since the latest key frame
+        self._frag: tuple[bytes, bool] | None = None
+        self._seq = 0
+        self.mime: str | None = None
         self._frame_t = 0.0
         self._frame_cond = threading.Condition()
         self._preview_proc: subprocess.Popen | None = None
@@ -68,7 +74,6 @@ class Camera:
         self._rec_file: Path | None = None
         self._rec_started = 0.0
         self._stop = threading.Event()
-        self._hw = True
         self._fps_n = 0
         self._fps_t0 = time.time()
         self.fps = 0.0
@@ -88,6 +93,11 @@ class Camera:
             p.kill()
 
     def _preview_loop(self) -> None:
+        """Camera video passed through unchanged (no decoding here) as fragmented MP4.
+
+        The browser decodes it on the graphics card, so the console shows the full
+        camera resolution and frame rate without loading the processor.
+        """
         backoff = 1.0
         while not self._stop.is_set():
             exe = ffmpeg_path()
@@ -95,13 +105,10 @@ class Camera:
                 self.status, self.error = "ERROR", "FFmpeg not found (pip install imageio-ffmpeg)"
                 self._stop.wait(10)
                 continue
-            # decode on the graphics card when there is one (4K H.265 is too heavy for the CPU alone);
-            # falls back to CPU decoding if the card cannot do it.
-            hw = ["-hwaccel", "auto"] if self._hw and self.preview_url.startswith("rtsp://") else []
-            cmd = [exe, "-hide_banner", "-loglevel", "error", "-fflags", "nobuffer", "-flags", "low_delay",
-                   "-threads", "0", *hw, *_input_args(self.preview_url), "-an",
-                   "-vf", f"fps={self.preview_fps}" + (f",scale={self.preview_width}:-2" if self.preview_width > 0 else ""),
-                   "-threads", "0", "-q:v", "6", "-f", "mjpeg", "pipe:1"]
+            cmd = [exe, "-hide_banner", "-loglevel", "error", "-fflags", "+genpts+nobuffer",
+                   *_input_args(self.preview_url), "-map", "0:v:0", "-an", "-c:v", "copy",
+                   "-f", "mp4", "-movflags", "+frag_keyframe+empty_moov+default_base_moof",
+                   "-frag_duration", "100000", "pipe:1"]
             started = time.time()
             try:
                 self._preview_proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
@@ -109,52 +116,122 @@ class Camera:
                 tail: list[str] = []
                 drain = threading.Thread(target=_drain, args=(self._preview_proc.stderr, tail), daemon=True)
                 drain.start()   # keep stderr flowing so FFmpeg never blocks on warnings
-                self._read_mjpeg(self._preview_proc)
+                self._read_fmp4(self._preview_proc)
+                p = self._preview_proc
+                if p.poll() is None:
+                    p.kill()
                 drain.join(2)
                 self.error = tail[-1] if tail else "stream ended"
-            except OSError as exc:
+            except (OSError, ValueError) as exc:
                 self.error = str(exc)
+            with self._frame_cond:
+                self._init, self._gop = None, []
+                self._seq += 1
+                self._frame_cond.notify_all()
             if self._stop.is_set():
                 break
-            if hw and self.status != "LIVE":   # never got a picture with the graphics card: use the CPU
-                self._hw = False
             if self.status != "OFFLINE":
                 events.log("CAMERA", f"{self.name} preview lost: {self.error}", "WARN")
             self.status = "OFFLINE"
             backoff = 1.0 if time.time() - started > 30 else min(backoff * 2, 15)
             self._stop.wait(backoff)
 
-    def _read_mjpeg(self, proc: subprocess.Popen) -> None:
-        buf = b""
+    def _read_fmp4(self, proc: subprocess.Popen) -> None:
+        ftyp = None
+        moof = None
         while not self._stop.is_set():
-            chunk = proc.stdout.read1(65536) if hasattr(proc.stdout, "read1") else proc.stdout.read(65536)
-            if not chunk:
+            box = fmp4.read_box(proc.stdout)
+            if box is None:
                 return
-            buf += chunk
-            while True:
-                start = buf.find(b"\xff\xd8")
-                end = buf.find(b"\xff\xd9", start + 2)
-                if start < 0 or end < 0:
-                    if len(buf) > 8_000_000:
-                        buf = b""
-                    break
-                frame, buf = buf[start:end + 2], buf[end + 2:]
+            kind, data = box
+            if kind == "ftyp":
+                ftyp = data
+            elif kind == "moov":
+                with self._frame_cond:
+                    self._init = (ftyp or b"") + data
+                    self.mime = fmp4.codec_mime(data)
+                    self._gop = []
+            elif kind == "moof":
+                moof = data
+            elif kind == "mdat" and moof is not None:
+                key, frames = fmp4.fragment_info(moof)
+                frag = moof + data
+                moof = None
                 now = time.time()
-                self._fps_n += 1
+                self._fps_n += frames
                 if now - self._fps_t0 >= 3:
                     self.fps = round(self._fps_n / (now - self._fps_t0), 1)
                     self._fps_n, self._fps_t0 = 0, now
                 with self._frame_cond:
-                    self._frame, self._frame_t = frame, now
+                    if key:
+                        self._gop = [frag]          # new viewers start at the latest key frame
+                    elif self._gop:
+                        self._gop.append(frag)
+                        if len(self._gop) > 600:    # no key frame for a long time: drop the backlog
+                            self._gop = []
+                    self._frag, self._frame_t = (frag, key), now
+                    self._seq += 1
                     self._frame_cond.notify_all()
                 if self.status != "LIVE":
                     self.status, self.error = "LIVE", None
                     events.log("CAMERA", f"{self.name} live")
 
-    def wait_frame(self, last_t: float, timeout: float = 2.0) -> tuple[bytes | None, float]:
+    def stream_mp4(self):
+        """Generator for one viewer: init segment, last key frame onwards, then live fragments."""
         with self._frame_cond:
-            self._frame_cond.wait_for(lambda: self._frame_t > last_t or self._stop.is_set(), timeout)
-            return self._frame, self._frame_t
+            self._frame_cond.wait_for(lambda: self._init is not None or self._stop.is_set(), 10)
+            init, seq = self._init, self._seq
+            backlog = list(self._gop)
+        if init is None:
+            return
+        yield init
+        for frag in backlog:
+            yield frag
+        idle_since = time.time()
+        while not self._stop.is_set():
+            with self._frame_cond:
+                self._frame_cond.wait_for(lambda: self._seq != seq or self._stop.is_set(), 2.0)
+                if self._seq == seq:
+                    if time.time() - idle_since > 20:
+                        return
+                    continue
+                if self._seq != seq + 1 or self._init is not init:
+                    return              # fell behind or the camera restarted: the page reconnects
+                seq = self._seq
+                frag = self._frag[0]
+            idle_since = time.time()
+            yield frag
+
+    def stream_mjpeg(self):
+        """Fallback for browsers that cannot play the camera's codec: FFmpeg turns the
+        video into JPEG pictures (uses the processor), only while someone watches."""
+        exe = ffmpeg_path()
+        if not exe:
+            return
+        width = self.preview_width or 1920
+        cmd = [exe, "-hide_banner", "-loglevel", "error", *_input_args(self.preview_url), "-an",
+               "-vf", f"fps={self.preview_fps},scale={width}:-2", "-q:v", "5", "-f", "mjpeg", "pipe:1"]
+        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                stdin=subprocess.DEVNULL, creationflags=_NO_WINDOW)
+        buf = b""
+        try:
+            while not self._stop.is_set():
+                chunk = proc.stdout.read1(65536) if hasattr(proc.stdout, "read1") else proc.stdout.read(65536)
+                if not chunk:
+                    return
+                buf += chunk
+                while True:
+                    start = buf.find(b"\xff\xd8")
+                    end = buf.find(b"\xff\xd9", start + 2)
+                    if start < 0 or end < 0:
+                        if len(buf) > 8_000_000:
+                            buf = b""
+                        break
+                    frame, buf = buf[start:end + 2], buf[end + 2:]
+                    yield frame
+        finally:
+            if proc.poll() is None:
+                proc.kill()
 
     # ---------- recording ----------
     def start_recording(self, directory: Path) -> Path | None:
@@ -208,7 +285,7 @@ class Camera:
         rec_failed = self._rec_proc is not None and self._rec_proc.poll() is not None
         error = re.sub(r"//[^/@\s]+@", "//****@", self.error) if self.error else None
         return {"id": self.id, "name": self.name, "status": status, "error": error,
-                "recording": self.recording, "record_failed": rec_failed, "fps": self.fps,
+                "recording": self.recording, "record_failed": rec_failed, "fps": self.fps, "mime": self.mime,
                 "record_s": round(time.time() - self._rec_started) if self.recording else None}
 
 

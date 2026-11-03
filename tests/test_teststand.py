@@ -602,3 +602,32 @@ def test_thrust_model_and_recorder_summary(hub, tmp_path):
     header = (tmp_path / summary["session"] / "pressure.csv").read_text().splitlines()[0]
     assert header.endswith("thrust_n_estimated")
     node.stop()
+
+
+def test_camera_passthrough_fmp4(tmp_path):
+    """Camera video is passed through unchanged as fragmented MP4 (browser decodes it)."""
+    import shutil
+    import subprocess
+    from teststand.cameras import fmp4
+    from teststand.cameras.camera import Camera
+    exe = shutil.which("ffmpeg")
+    if not exe:
+        import pytest
+        pytest.skip("ffmpeg not installed")
+    src = tmp_path / "in.mp4"
+    subprocess.run([exe, "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=320x240:rate=30", "-t", "3",
+                    "-c:v", "libx264", "-g", "30", "-pix_fmt", "yuv420p", str(src)], check=True)
+    cam = Camera({"id": "c", "name": "C", "url": str(src)})
+    cam.start()
+    try:
+        assert wait_for(lambda: cam.status == "LIVE" and cam.mime, 10)
+        assert cam.mime.startswith('video/mp4; codecs="avc1.')
+        gen = cam.stream_mp4()
+        init = next(gen)
+        assert init[4:8] == b"ftyp" and b"moov" in init
+        first = next(gen)
+        assert first[4:8] == b"moof"
+        assert fmp4.fragment_info(first[:int.from_bytes(first[:4], "big")])[0]   # starts at a key frame
+        assert wait_for(lambda: cam.fps > 20, 8)
+    finally:
+        cam.stop()
