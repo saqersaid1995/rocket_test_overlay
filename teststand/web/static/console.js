@@ -343,33 +343,39 @@
   $("btn-sync").addEventListener("click", async () => { const j = await api("/api/launch/sync-pins"); if (j.ok) toast("Pins sent to the ESP32"); });
   // ---------------- clock + countdown (60 fps) ----------------
   function frame() {
-    $("clock").textContent = new Date().toLocaleTimeString([], { hour12: false });
     const ign = state && state.ignition;
     const now = Date.now() / 1000 + clockOffset;
+    const rem = ign && state.planned_t ? state.planned_t - now : null;
+    // top: time left to the planned launch (current time when none is set)
+    $("clock").textContent = rem !== null ? tminusText(Math.max(rem, ign.countdown_s)) : new Date().toLocaleTimeString([], { hour12: false });
+    const lower = document.querySelector(".stage .lower");
+    let show = false;
     if (countdownEnd !== null) {
+      show = true;
       const left = (countdownEnd - performance.now()) / 1000;
       $("countdown").textContent = left > 0 ? "T−" + mmss(Math.ceil(left)) : "T+00:00";
       $("tminus").textContent = left > 0 ? "T−" + left.toFixed(1) : "T+0";
       $("t-label").textContent = "Launch sequence · Countdown";
-    } else if (ign && tZero !== null && (ign.state === "LAUNCHING" || launchCount)) {
+    } else if (ign && tZero !== null && ign.state === "LAUNCHING") {
+      show = true;
       const t = Math.max(0, now - tZero);
       $("countdown").textContent = "T+" + mmss(t);
-      $("tminus").textContent = ign.state === "LAUNCHING" ? "T+" + t.toFixed(1) : "";
+      $("tminus").textContent = "T+" + t.toFixed(1);
       const next = ign.pad !== null ? ign.pads[ign.pad] : null;
       $("t-label").textContent = performance.now() < flashUntil ? "Liftoff"
         : next ? `Next · ${next.name} at ${tplus(next.delay_s)}` : "Mission time";
-    } else if (ign && state.planned_t) {
-      const rem = state.planned_t - now;
-      const hold = rem <= ign.countdown_s;
-      $("countdown").textContent = hold ? tminusText(ign.countdown_s) : tminusText(rem);
-      $("tminus").textContent = "";
-      $("t-label").textContent = hold ? (ign.state === "ARMED" ? "Hold · press LAUNCH" : "Hold · ARM, then LAUNCH")
-        : `Planned launch · ${plannedLabel(state.planned_t)}`;
     } else if (ign) {
-      $("countdown").textContent = "T−" + mmss(ign.countdown_s);
       $("tminus").textContent = "";
-      $("t-label").textContent = ign.state === "ARMED" ? "Armed · hold LAUNCH to start" : "Ready";
+      const reached = rem !== null && rem <= ign.countdown_s && !launchCount;
+      if (ign.state === "ARMED" || reached) {
+        show = true;
+        $("countdown").textContent = "T−" + mmss(ign.countdown_s);
+        $("t-label").textContent = reached ? (ign.state === "ARMED" ? "Hold · press LAUNCH" : "Hold · ARM, then LAUNCH")
+          : "Armed · hold LAUNCH to start";
+      }
     }
+    // the big timer shows only after ARM or once the planned time is reached
+    if (lower) lower.classList.toggle("gone", !show);
     requestAnimationFrame(frame);
   }
 

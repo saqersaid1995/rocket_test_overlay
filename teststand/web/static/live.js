@@ -55,29 +55,29 @@
   }
 
   function frame() {
-    $("clock").textContent = new Date().toLocaleTimeString([], { hour12: false });
     if (s) {
       const now = Date.now() / 1000 + clockOffset;
       const lower = document.querySelector(".live-lower");
       document.body.classList.toggle("flash", performance.now() < flashUntil);
-      let hold = false, gone = false;
+      const rem = s.planned_t ? s.planned_t - now : null;
+      // top: time left to the planned launch (current time when none is set)
+      $("clock").textContent = rem !== null ? tminusText(Math.max(rem, s.countdown_s)) : new Date().toLocaleTimeString([], { hour12: false });
+      const armed = s.state === "ARMED" || s.state === "COUNTDOWN";
+      const reached = rem !== null && rem <= s.countdown_s && !launchCount && s.state !== "LAUNCHING";
+      let hold = false;
       if (countdownEnd !== null) {
-        const left = (countdownEnd - performance.now()) / 1000;
-        $("countdown").textContent = tminusText(left);
+        $("countdown").textContent = tminusText((countdownEnd - performance.now()) / 1000);
         $("t-label").textContent = "T-minus";
-      } else if (s.state === "LAUNCHING" || launchCount) {
-        gone = true;                       // T-0 passed: the timer leaves the picture
-      } else if (s.planned_t) {
-        const rem = s.planned_t - now;
-        hold = rem <= s.countdown_s;
-        $("countdown").textContent = hold ? tminusText(s.countdown_s) : tminusText(rem);
-        $("t-label").textContent = hold ? "Hold" : `Launch · ${plannedLabel(s.planned_t)}`;
-      } else {
+      } else if (armed || reached) {
+        hold = reached;
         $("countdown").textContent = tminusText(s.countdown_s);
-        $("t-label").textContent = s.state === "SAFE" ? "Standing by" : "Launch sequence armed";
+        $("t-label").textContent = hold ? "Hold" : "Launch sequence armed";
       }
-      lower.classList.toggle("gone", gone);
-      lower.classList.toggle("hold", hold);
+      // the big timer shows only after ARM or once the planned time is reached
+      lower.classList.toggle("gone", !(countdownEnd !== null || armed || reached));
+      lower.classList.toggle("hold", hold && countdownEnd === null);
+    } else {
+      $("clock").textContent = new Date().toLocaleTimeString([], { hour12: false });
     }
     requestAnimationFrame(frame);
   }

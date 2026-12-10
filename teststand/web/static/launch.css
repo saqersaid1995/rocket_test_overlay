@@ -189,7 +189,7 @@ body.recording .rec-dot{background:var(--stop);animation:armed 1.2s ease-in-out 
 .live-lower{position:absolute;z-index:2;left:0;right:0;bottom:clamp(26px,4.2vh,64px);display:grid;justify-items:center;padding:0 clamp(20px,3vw,60px)}
 .live-lower .t-label{font-size:clamp(11px,.9vw,16px);letter-spacing:.38em;color:var(--text-2);transition:opacity .6s}
 .live-lower .countdown{font-size:clamp(40px,4.6vw,96px);margin:.08em 0 .3em;color:#fff;transition:opacity .6s}
-.live-lower.gone .t-label,.live-lower.gone .countdown{opacity:0;height:0;margin:0;overflow:hidden}
+.live-lower.gone .t-label,.live-lower.gone .countdown,.stage .lower.gone .t-label,.stage .lower.gone .countdown{opacity:0;height:0;margin:0;overflow:hidden}
 .live-lower.hold .countdown,.live-lower.hold .t-label{color:var(--warn)}
 .live-page[data-state=SAFE] .live-lower .countdown{color:rgba(255,255,255,.86)}
 .live-page[data-state=LAUNCHING] .live-lower .countdown{color:#fff}
