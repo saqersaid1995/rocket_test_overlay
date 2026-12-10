@@ -187,8 +187,10 @@ body.recording .rec-dot{background:var(--stop);animation:armed 1.2s ease-in-out 
 .live-badge .dot{width:8px;height:8px;border-radius:50%;background:#fff;animation:blink 1.4s ease-in-out infinite}
 .live-clock{font:300 clamp(20px,1.8vw,32px)/1 var(--cond);letter-spacing:.12em}
 .live-lower{position:absolute;z-index:2;left:0;right:0;bottom:clamp(26px,4.2vh,64px);display:grid;justify-items:center;padding:0 clamp(20px,3vw,60px)}
-.live-lower .t-label{font-size:clamp(12px,1.05vw,18px);letter-spacing:.38em;color:var(--text-2)}
-.live-lower .countdown{font-size:clamp(72px,10vw,200px);margin:.06em 0 .22em;color:#fff}
+.live-lower .t-label{font-size:clamp(11px,.9vw,16px);letter-spacing:.38em;color:var(--text-2);transition:opacity .6s}
+.live-lower .countdown{font-size:clamp(40px,4.6vw,96px);margin:.08em 0 .3em;color:#fff;transition:opacity .6s}
+.live-lower.gone .t-label,.live-lower.gone .countdown{opacity:0;height:0;margin:0;overflow:hidden}
+.live-lower.hold .countdown,.live-lower.hold .t-label{color:var(--warn)}
 .live-page[data-state=SAFE] .live-lower .countdown{color:rgba(255,255,255,.86)}
 .live-page[data-state=LAUNCHING] .live-lower .countdown{color:#fff}
 .live-lower .padstrip{width:min(1400px,100%);gap:clamp(12px,1.6vw,32px)}

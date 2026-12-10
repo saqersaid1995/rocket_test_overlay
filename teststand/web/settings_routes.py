@@ -73,7 +73,7 @@ def register(app, system) -> None:
                 c["password"] = "********"   # never sent back to the page
             cams.append(c)
         data["cameras"] = cams
-        data["launch"] = {"pads": cfg["launch"]["pads"]}
+        data["launch"] = {"pads": cfg["launch"]["pads"], "planned_at": cfg["launch"]["planned_at"]}
         from ..config import ALLOWED_PINS
         data["allowed_pins"] = ALLOWED_PINS
         from ..diagnostics import local_ip_towards
@@ -126,7 +126,7 @@ def register(app, system) -> None:
                     pads.append({"name": str(raw.get("name") or f"Rocket {i + 1}").strip()[:24],
                                  "pin": int(pin) if pin not in (None, "") else -1,
                                  "delay_s": float(delay) if delay not in (None, "") else 5 * i})
-                user["launch"] = {"pads": pads}
+                user["launch"] = {"pads": pads, "planned_at": str((body["launch"] or {}).get("planned_at") or "").strip()}
             validate(user)
         except (ValueError, TypeError) as exc:
             return fail(f"Invalid setting: {exc}", 400)

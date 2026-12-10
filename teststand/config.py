@@ -34,6 +34,9 @@ DEFAULTS: dict = {
         "relay_test_ms": 300,         # relay test click length (max 1000)
     },
     "launch": {
+        # planned launch time (this PC's local time, e.g. "2026-12-15T07:00"); "" = none.
+        # The screens count down to it and hold at T-10 s until LAUNCH is pressed.
+        "planned_at": "",
         # pin = ESP32 GPIO of that rocket's fire relay (-1 = not wired)
         # delay_s = when it fires after T-0 (one LAUNCH button fires them all in order)
         "pads": [
@@ -113,6 +116,14 @@ def validate(data: dict) -> dict:
             raise ValueError(f"Launch: {n1} (T+{t1:g}) and {n2} (T+{t2:g}) are too close — "
                              f"leave at least {gap:g} s between rockets (igniter pulse + 0.5 s)")
     cfg["launch"]["pads"] = clean
+    planned = str(cfg["launch"].get("planned_at") or "").strip()
+    if planned:
+        from datetime import datetime
+        try:
+            datetime.fromisoformat(planned)
+        except ValueError:
+            raise ValueError(f"Launch: planned time {planned!r} is not a date and time") from None
+    cfg["launch"]["planned_at"] = planned
     port = int(cfg["telemetry"]["listen_port"])
     if not 0 <= port <= 65535:   # 0 = any free port (tests)
         raise ValueError("telemetry.listen_port must be 1-65535")
@@ -132,6 +143,16 @@ def validate(data: dict) -> dict:
         if not cam.get("url"):
             raise ValueError(f"camera {cam['name']} needs an IP address or a URL")
     return cfg
+
+
+def planned_epoch(cfg: dict) -> float | None:
+    """The planned launch time as a Unix time (local time of this PC), or None."""
+    from datetime import datetime
+    text = (cfg.get("launch") or {}).get("planned_at") or ""
+    try:
+        return datetime.fromisoformat(text).timestamp() if text else None
+    except ValueError:
+        return None
 
 
 def load_config(path: str | Path | None = None) -> dict:

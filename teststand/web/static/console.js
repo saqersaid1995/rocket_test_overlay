@@ -12,6 +12,14 @@
   let editSlots = false, lastResult = null, firstRender = true;
 
   const escH = (t) => String(t ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+  // T- text: mm:ss, or h:mm:ss / days for a planned launch far away
+  const tminusText = (sec) => {
+    sec = Math.max(0, Math.ceil(sec));
+    const d = Math.floor(sec / 86400), h = Math.floor(sec % 86400 / 3600), m = Math.floor(sec % 3600 / 60), x = sec % 60;
+    const p2 = (n) => String(n).padStart(2, "0");
+    return "T−" + (d ? `${d}d ${p2(h)}:${p2(m)}:${p2(x)}` : h ? `${h}:${p2(m)}:${p2(x)}` : `${p2(m)}:${p2(x)}`);
+  };
+  const plannedLabel = (t) => new Date(t * 1000).toLocaleString([], { hour12: false, weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
   const mmss = (sec) => { sec = Math.max(0, sec | 0); return String(Math.floor(sec / 60)).padStart(2, "0") + ":" + String(sec % 60).padStart(2, "0"); };
 
   async function api(path, body) {
@@ -350,6 +358,13 @@
       const next = ign.pad !== null ? ign.pads[ign.pad] : null;
       $("t-label").textContent = performance.now() < flashUntil ? "Liftoff"
         : next ? `Next · ${next.name} at ${tplus(next.delay_s)}` : "Mission time";
+    } else if (ign && state.planned_t) {
+      const rem = state.planned_t - now;
+      const hold = rem <= ign.countdown_s;
+      $("countdown").textContent = hold ? tminusText(ign.countdown_s) : tminusText(rem);
+      $("tminus").textContent = "";
+      $("t-label").textContent = hold ? (ign.state === "ARMED" ? "Hold · press LAUNCH" : "Hold · ARM, then LAUNCH")
+        : `Planned launch · ${plannedLabel(state.planned_t)}`;
     } else if (ign) {
       $("countdown").textContent = "T−" + mmss(ign.countdown_s);
       $("tminus").textContent = "";

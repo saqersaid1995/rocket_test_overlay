@@ -51,6 +51,13 @@
     <!-- LAUNCH -->
     <section class="tab" id="tab-launch" hidden>
       <div class="tab-h"><h1>Launch</h1></div>
+      <h2 class="sub-h">Planned launch time</h2>
+      <p class="lead">Optional. The console and the audience screen count down to this time and hold at T-10 s
+        until you press LAUNCH. Leave empty for no planned time.</p>
+      <div class="form">
+        <label>Date and time (this PC's clock)<input id="planned-at" type="datetime-local" step="1"></label>
+        <label>&nbsp;<button type="button" class="small" id="planned-clear">Clear</button></label>
+      </div>
       <h2 class="sub-h">Rockets</h2>
       <p class="lead">One LAUNCH button starts the countdown; at T-0 the rockets fire one after another, each at its own time.
         Choose the GPIO each rocket's relay is wired to and when it fires after T-0 (Rocket 1 usually at T+0).

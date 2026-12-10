@@ -24,6 +24,7 @@ import time
 from flask import Flask, Response, abort, jsonify, render_template, request
 
 from .. import events, updater
+from ..config import planned_epoch
 from ..ignition.controller import ARMED, COUNTDOWN, FIRING, IgnitionError
 
 CONSOLE_TIMEOUT_S = 3.0
@@ -107,6 +108,7 @@ def create_app(system) -> Flask:
         return {
             "server_time": time.time(),
             "title": system.cfg["audience"]["title"],
+            "planned_t": planned_epoch(system.cfg),
             "state": ign["state"], "pad": ign["pad"], "t_minus": ign["t_minus"], "t_zero": ign["t_zero"],
             "countdown_s": ign["countdown_s"],
             "pads": [{k: p[k] for k in ("index", "name", "status", "launches", "delay_s", "ready")} for p in ign["pads"]],
@@ -130,6 +132,7 @@ def create_app(system) -> Flask:
             recorder=system.recorder.snapshot(),
             cameras=system.cameras.snapshot(),
             layout=system.layout.snapshot(),
+            planned_t=planned_epoch(system.cfg),
             hardware=system.hardware.summary(),
             audience_urls=audience_urls(),
             events=events.recent(after),

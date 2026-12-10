@@ -311,6 +311,7 @@
 
   // ---------------- rockets (launch pads) ----------------
   function fillPads(s) {
+    $("planned-at").value = (s.launch && s.launch.planned_at) || "";
     const pins = s.allowed_pins || [-1, 2, 4, 13, 14, 15, 16, 17];
     const pads = (s.launch && s.launch.pads) || [];
     $("pads-form").innerHTML = pads.map((p, i) =>
@@ -321,8 +322,9 @@
       `</select></label>` +
       `<label>Fires at T+ (seconds)<input data-p="delay_s" type="number" min="0" max="600" step="0.1" value="${esc(p.delay_s ?? 0)}"></label></div>`).join("");
   }
+  $("planned-clear").addEventListener("click", () => { $("planned-at").value = ""; markDirty(); });
   function collectPads() {
-    return { pads: [...document.querySelectorAll("#pads-form .pad-row")].map((r) => ({
+    return { planned_at: $("planned-at").value, pads: [...document.querySelectorAll("#pads-form .pad-row")].map((r) => ({
       name: r.querySelector('[data-p="name"]').value.trim(),
       pin: +r.querySelector('[data-p="pin"]').value,
       delay_s: r.querySelector('[data-p="delay_s"]').value,

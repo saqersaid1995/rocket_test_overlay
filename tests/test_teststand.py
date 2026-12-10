@@ -694,3 +694,18 @@ def test_camera_passthrough_fmp4(tmp_path):
         assert wait_for(lambda: cam.fps > 20, 8)
     finally:
         cam.stop()
+
+
+def test_planned_launch_time(tmp_path):
+    from datetime import datetime, timedelta
+    from teststand.config import planned_epoch
+    from teststand.web.server import create_app
+    when = (datetime.now() + timedelta(hours=2)).replace(microsecond=0)
+    system, _ = _system(tmp_path, {"launch": {"planned_at": when.isoformat(timespec="minutes")}})
+    live = create_app(system).test_client().get("/api/live").get_json()
+    assert abs(live["planned_t"] - when.replace(second=0).timestamp()) < 1
+    assert planned_epoch({"launch": {"planned_at": ""}}) is None
+    with pytest.raises(ValueError):
+        load_config_text = tmp_path / "bad.yaml"
+        load_config_text.write_text("launch: {planned_at: tomorrow morning}\n")
+        load_config(load_config_text)

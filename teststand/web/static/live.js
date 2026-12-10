@@ -5,6 +5,14 @@
   const $ = (id) => document.getElementById(id);
   const escH = (t) => String(t ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
   const mmss = (sec) => { sec = Math.max(0, sec | 0); return String(Math.floor(sec / 60)).padStart(2, "0") + ":" + String(sec % 60).padStart(2, "0"); };
+  // T- text: mm:ss, or h:mm:ss / days for a planned launch far away
+  const tminusText = (sec) => {
+    sec = Math.max(0, Math.ceil(sec));
+    const d = Math.floor(sec / 86400), h = Math.floor(sec % 86400 / 3600), m = Math.floor(sec % 3600 / 60), x = sec % 60;
+    const p2 = (n) => String(n).padStart(2, "0");
+    return "T−" + (d ? `${d}d ${p2(h)}:${p2(m)}:${p2(x)}` : h ? `${h}:${p2(m)}:${p2(x)}` : `${p2(m)}:${p2(x)}`);
+  };
+  const plannedLabel = (t) => new Date(t * 1000).toLocaleString([], { hour12: false, weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
   let s = null, fails = 0, countdownEnd = null, clockOffset = 0, launchCount = 0, flashUntil = 0;
   const tplus = (d) => "T+" + (Math.round(d * 10) / 10).toString().replace(/\.0$/, "") + " s";
 
@@ -50,20 +58,26 @@
     $("clock").textContent = new Date().toLocaleTimeString([], { hour12: false });
     if (s) {
       const now = Date.now() / 1000 + clockOffset;
+      const lower = document.querySelector(".live-lower");
       document.body.classList.toggle("flash", performance.now() < flashUntil);
+      let hold = false, gone = false;
       if (countdownEnd !== null) {
         const left = (countdownEnd - performance.now()) / 1000;
-        $("countdown").textContent = left > 0 ? "T−" + mmss(Math.ceil(left)) : "T+00:00";
+        $("countdown").textContent = tminusText(left);
         $("t-label").textContent = "T-minus";
-      } else if (s.t_zero && (s.state === "LAUNCHING" || launchCount)) {
-        $("countdown").textContent = "T+" + mmss(Math.max(0, now - s.t_zero));
-        const next = s.pad !== null ? s.pads[s.pad] : null;
-        $("t-label").textContent = performance.now() < flashUntil ? "Liftoff"
-          : next ? `Next · ${next.name}` : "Mission time";
+      } else if (s.state === "LAUNCHING" || launchCount) {
+        gone = true;                       // T-0 passed: the timer leaves the picture
+      } else if (s.planned_t) {
+        const rem = s.planned_t - now;
+        hold = rem <= s.countdown_s;
+        $("countdown").textContent = hold ? tminusText(s.countdown_s) : tminusText(rem);
+        $("t-label").textContent = hold ? "Hold" : `Launch · ${plannedLabel(s.planned_t)}`;
       } else {
-        $("countdown").textContent = "T−" + mmss(s.countdown_s);
+        $("countdown").textContent = tminusText(s.countdown_s);
         $("t-label").textContent = s.state === "SAFE" ? "Standing by" : "Launch sequence armed";
       }
+      lower.classList.toggle("gone", gone);
+      lower.classList.toggle("hold", hold);
     }
     requestAnimationFrame(frame);
   }
