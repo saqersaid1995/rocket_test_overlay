@@ -311,7 +311,8 @@
 
   // ---------------- rockets (launch pads) ----------------
   function fillPads(s) {
-    $("planned-at").value = (s.launch && s.launch.planned_at) || "";
+    $("planned-at").value = ((s.launch && s.launch.planned_at) || "").slice(0, 16);
+    plannedInfo();
     const pins = s.allowed_pins || [-1, 2, 4, 13, 14, 15, 16, 17];
     const pads = (s.launch && s.launch.pads) || [];
     $("pads-form").innerHTML = pads.map((p, i) =>
@@ -322,7 +323,25 @@
       `</select></label>` +
       `<label>Fires at T+ (seconds)<input data-p="delay_s" type="number" min="0" max="600" step="0.1" value="${esc(p.delay_s ?? 0)}"></label></div>`).join("");
   }
-  $("planned-clear").addEventListener("click", () => { $("planned-at").value = ""; markDirty(); });
+  $("planned-clear").addEventListener("click", () => { $("planned-at").value = ""; markDirty(); plannedInfo(); });
+  // say plainly when the launch is, from this PC's clock, and warn when the time has passed
+  function plannedInfo() {
+    const v = $("planned-at").value, el = $("planned-info");
+    if (!v) { el.textContent = "No planned time."; el.className = "planned-info"; return; }
+    const t = new Date(v), left = Math.round((t - Date.now()) / 1000);
+    const at = t.toLocaleString([], { hour12: false, weekday: "long", day: "numeric", month: "long", hour: "2-digit", minute: "2-digit" });
+    const nowTxt = new Date().toLocaleTimeString([], { hour12: false, hour: "2-digit", minute: "2-digit" });
+    if (left <= 0) {
+      el.textContent = `${at} has already passed (now ${nowTxt}). Pick a later time.`;
+      el.className = "planned-info bad";
+    } else {
+      const d = Math.floor(left / 86400), h = Math.floor(left % 86400 / 3600), m = Math.floor(left % 3600 / 60);
+      el.textContent = `Launch ${at} — in ${d ? d + " d " : ""}${h ? h + " h " : ""}${m} min (now ${nowTxt}).`;
+      el.className = "planned-info ok";
+    }
+  }
+  $("planned-at").addEventListener("input", plannedInfo);
+  setInterval(plannedInfo, 15000);
   function collectPads() {
     return { planned_at: $("planned-at").value, pads: [...document.querySelectorAll("#pads-form .pad-row")].map((r) => ({
       name: r.querySelector('[data-p="name"]').value.trim(),

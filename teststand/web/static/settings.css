@@ -53,3 +53,7 @@
 .pad-row label{display:grid;gap:7px;font:400 11px var(--sans);letter-spacing:.18em;text-transform:uppercase;color:var(--muted)}
 .pad-row input,.pad-row select{width:100%}
 @media (max-width:700px){.pad-row{grid-template-columns:34px 1fr}.pad-row label:not(:first-of-type){grid-column:2}}
+
+.planned-info{margin:4px 0 26px;font-size:14px;color:var(--muted)}
+.planned-info.ok{color:var(--ok)}
+.planned-info.bad{color:var(--bad)}

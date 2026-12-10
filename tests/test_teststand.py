@@ -283,6 +283,22 @@ def test_other_devices_get_the_audience_screen_only(tmp_path):
     assert system.ignition.state == "SAFE"
 
 
+def test_planned_time_in_the_past_is_refused(tmp_path, monkeypatch):
+    from datetime import datetime, timedelta
+    from teststand import updater
+    from teststand.web.server import create_app
+    monkeypatch.setattr(updater, "restart_later", lambda **kw: None)
+    system, path = _system(tmp_path)
+    client = create_app(system).test_client()
+    pads = system.cfg["launch"]["pads"]
+    past = (datetime.now() - timedelta(minutes=20)).strftime("%Y-%m-%dT%H:%M")
+    r = client.post("/api/settings", json={"launch": {"planned_at": past, "pads": pads}})
+    assert r.status_code == 400 and "already passed" in r.get_json()["error"]
+    future = (datetime.now() + timedelta(minutes=20)).strftime("%Y-%m-%dT%H:%M")
+    assert client.post("/api/settings", json={"launch": {"planned_at": future, "pads": pads}}).get_json()["ok"]
+    system.stop()
+
+
 def test_audience_screen_videos_then_live(tmp_path):
     import io
     system, _ = _system(tmp_path)

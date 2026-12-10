@@ -15,7 +15,7 @@ from flask import jsonify, render_template, request
 
 from .. import diagnostics, events, updater
 from ..cameras import discovery
-from ..config import load_user_config, save_user_config, validate
+from ..config import planned_epoch, load_user_config, save_user_config, validate
 from ..ignition.controller import IgnitionError
 
 EDITABLE = {
@@ -126,8 +126,14 @@ def register(app, system) -> None:
                     pads.append({"name": str(raw.get("name") or f"Rocket {i + 1}").strip()[:24],
                                  "pin": int(pin) if pin not in (None, "") else -1,
                                  "delay_s": float(delay) if delay not in (None, "") else 5 * i})
-                user["launch"] = {"pads": pads, "planned_at": str((body["launch"] or {}).get("planned_at") or "").strip()}
-            validate(user)
+                planned = str((body["launch"] or {}).get("planned_at") or "").strip()
+                user["launch"] = {"pads": pads, "planned_at": planned}
+            checked = validate(user)
+            if "launch" in body:
+                t, before = planned_epoch(checked), planned_epoch(system.cfg)
+                changed = t is not None and (before is None or abs(t - before) >= 60)
+                if changed and t <= time.time():
+                    return fail("The planned launch time has already passed. Pick a later time.", 400)
         except (ValueError, TypeError) as exc:
             return fail(f"Invalid setting: {exc}", 400)
         save_user_config(system.cfg_path, user)
