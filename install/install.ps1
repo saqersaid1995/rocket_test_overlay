@@ -137,17 +137,17 @@ foreach ($dir in $Places) {
 $cfgLnk = $Shell.CreateShortcut((Join-Path $Places[1] "$AppName settings.lnk"))
 $cfgLnk.TargetPath = 'notepad.exe'; $cfgLnk.Arguments = "`"$Cfg`""; $cfgLnk.Save()
 
-# ---- Firewall (ESP32 on TCP 9100, audience screens on TCP 5060) ---------------
-Step 'Firewall rule for the ESP32 (TCP 9100) and the audience screens (TCP 5060)'
+# ---- Firewall (ESP32 on TCP 9100, audience screens on TCP 5070) ---------------
+Step 'Firewall rule for the ESP32 (TCP 9100) and the audience screens (TCP 5070)'
 $rule = Get-NetFirewallRule -DisplayName $AppName -ErrorAction SilentlyContinue
 if ($rule) {
     Ok 'Already present'
 } else {
-    Write-Host '    Windows will ask for permission (UAC) to open ports 9100 and 5060.'
-    $cmd = "New-NetFirewallRule -DisplayName '$AppName' -Direction Inbound -Protocol TCP -LocalPort 9100,5060 -Action Allow -Profile Any | Out-Null"
+    Write-Host '    Windows will ask for permission (UAC) to open ports 9100 and 5070.'
+    $cmd = "New-NetFirewallRule -DisplayName '$AppName' -Direction Inbound -Protocol TCP -LocalPort 9100,5070 -Action Allow -Profile Any | Out-Null"
     try {
         Start-Process powershell -Verb RunAs -Wait -WindowStyle Hidden -ArgumentList '-NoProfile', '-Command', $cmd
-        Ok 'Ports 9100 and 5060 opened'
+        Ok 'Ports 9100 and 5070 opened'
     } catch {
         Write-Host '    Skipped. Later: Settings > System check > Fix firewall.' -ForegroundColor Yellow
     }

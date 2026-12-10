@@ -30,7 +30,7 @@ Branch `launch/console`. It is built from SFT STELLAR (`teststand/console`, the 
 
 1. Run `install/Install LCS STELLAR.bat`.
 2. It installs to `%USERPROFILE%\LCS STELLAR` and creates the **LCS STELLAR** icon.
-3. Double-click the icon. Console: `http://localhost:5060`. Audience screen: `http://<this PC's IP>:5060/live`.
+3. Double-click the icon. Console: `http://localhost:5070`. Audience screen: `http://<this PC's IP>:5070/live`.
 
 SFT STELLAR and LCS STELLAR both talk to the ESP32 on port 9100, so run one of them at a time.
 

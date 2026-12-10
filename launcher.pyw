@@ -26,9 +26,9 @@ def web_port() -> int:
     try:
         import yaml
         cfg = yaml.safe_load(CONFIG.read_text(encoding="utf-8")) or {}
-        return int((cfg.get("web") or {}).get("port", 5060))
+        return int((cfg.get("web") or {}).get("port", 5070))
     except Exception:  # noqa: BLE001
-        return 5060
+        return 5070
 
 
 def alive(url: str) -> bool:

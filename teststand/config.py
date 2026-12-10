@@ -11,7 +11,7 @@ from pathlib import Path
 import yaml
 
 DEFAULTS: dict = {
-    "web": {"host": "0.0.0.0", "port": 5060},   # other PCs on the network may open /live only
+    "web": {"host": "0.0.0.0", "port": 5070},   # other PCs on the network may open /live only
     "telemetry": {
         "listen_host": "0.0.0.0",
         "listen_port": 9100,          # ESP32 connects to this port (receiver_port on the ESP)

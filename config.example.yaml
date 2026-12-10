@@ -4,7 +4,7 @@
 
 web:
   host: 0.0.0.0
-  port: 5060                 # console: http://localhost:5060   audience: http://<this PC's IP>:5060/live
+  port: 5070                 # console: http://localhost:5070   audience: http://<this PC's IP>:5070/live
 
 telemetry:
   esp_ip: 192.168.1.50       # ESP32 Ethernet address (System check pings it)
