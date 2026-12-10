@@ -30,12 +30,14 @@ class Screen:
         self.source = "live"
         self.playlist: list[str] = []
         self.order: list[str] = []
+        self.audio = ""       # camera whose sound plays: id, "off", or "" = the main slot's camera
         self.rev = 0
         try:
             data = json.loads(self.path.read_text(encoding="utf-8"))
             self.source = data.get("source") if data.get("source") in SOURCES else "live"
             self.playlist = [str(n) for n in data.get("playlist") or []]
             self.order = [str(n) for n in data.get("order") or []]
+            self.audio = str(data.get("audio") or "")
         except (OSError, ValueError):
             pass
 
@@ -82,8 +84,11 @@ class Screen:
             self._save()
 
     # ----- operator choices -----
-    def set(self, source: str | None = None, playlist: list | None = None, order: list | None = None) -> dict:
+    def set(self, source: str | None = None, playlist: list | None = None, order: list | None = None,
+            audio: str | None = None) -> dict:
         with self._lock:
+            if audio is not None:
+                self.audio = str(audio)[:64]
             if source is not None:
                 if source not in SOURCES:
                     raise ValueError(f"unknown source {source!r}")
@@ -103,11 +108,11 @@ class Screen:
         try:
             self.path.parent.mkdir(parents=True, exist_ok=True)
             self.path.write_text(json.dumps({"source": self.source, "playlist": self.playlist,
-                                             "order": self.order}), encoding="utf-8")
+                                             "order": self.order, "audio": self.audio}), encoding="utf-8")
         except OSError:
             pass
 
     def snapshot(self) -> dict:
         files = self.files()
         playing = [f["name"] for f in files if f["on"]]   # playlist in list order
-        return {"source": self.source, "playlist": playing, "files": files, "rev": self.rev}
+        return {"source": self.source, "playlist": playing, "files": files, "audio": self.audio, "rev": self.rev}

@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import re
 import shutil
+import collections
 import subprocess
 import threading
 import time
@@ -65,6 +66,7 @@ class Camera:
         self._init: bytes | None = None      # MP4 init segment (ftyp + moov)
         self._gop: list[bytes] = []           # fragments since the latest key frame
         self._frag: tuple[bytes, bool] | None = None
+        self._recent: collections.deque = collections.deque(maxlen=200)   # (seq, fragment) for viewers a little behind
         self._seq = 0
         self.mime: str | None = None
         self._frame_t = 0.0
@@ -106,7 +108,9 @@ class Camera:
                 self._stop.wait(10)
                 continue
             cmd = [exe, "-hide_banner", "-loglevel", "error", "-fflags", "+genpts+nobuffer",
-                   *_input_args(self.preview_url), "-map", "0:v:0", "-an", "-c:v", "copy",
+                   *_input_args(self.preview_url), "-map", "0:v:0", "-map", "0:a:0?", "-c:v", "copy",
+                   # camera sound (G.711, PCM or AAC) made AAC so every browser can play it
+                   "-c:a", "aac", "-b:a", "96k", "-ac", "1", "-af", "aresample=async=1",
                    "-f", "mp4", "-movflags", "+frag_keyframe+empty_moov+default_base_moof",
                    "-frag_duration", "100000", "pipe:1"]
             started = time.time()
@@ -150,11 +154,12 @@ class Camera:
                 with self._frame_cond:
                     self._init = (ftyp or b"") + data
                     self.mime = fmp4.codec_mime(data)
+                    self._vtid = fmp4.video_track_id(data)
                     self._gop = []
             elif kind == "moof":
                 moof = data
             elif kind == "mdat" and moof is not None:
-                key, frames = fmp4.fragment_info(moof)
+                key, frames = fmp4.fragment_info(moof, getattr(self, "_vtid", None))
                 frag = moof + data
                 moof = None
                 now = time.time()
@@ -171,6 +176,7 @@ class Camera:
                             self._gop = []
                     self._frag, self._frame_t = (frag, key), now
                     self._seq += 1
+                    self._recent.append((self._seq, frag))
                     self._frame_cond.notify_all()
                 if self.status != "LIVE":
                     self.status, self.error = "LIVE", None
@@ -195,12 +201,15 @@ class Camera:
                     if time.time() - idle_since > 20:
                         return
                     continue
-                if self._seq != seq + 1 or self._init is not init:
-                    return              # fell behind or the camera restarted: the page reconnects
+                if self._init is not init:
+                    return              # the camera restarted: the page reconnects
+                frags = [f for n, f in self._recent if n > seq]
+                if not self._recent or self._recent[0][0] > seq + 1:
+                    return              # fell too far behind: the page reconnects
                 seq = self._seq
-                frag = self._frag[0]
             idle_since = time.time()
-            yield frag
+            for frag in frags:
+                yield frag
 
     def stream_mjpeg(self):
         """Fallback for browsers that cannot play the camera's codec: FFmpeg turns the

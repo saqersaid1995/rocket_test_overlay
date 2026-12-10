@@ -63,7 +63,7 @@
     document.body.dataset.state = ign.state;
 
     // ---- program picture ----
-    Program.render($("program"), s.layout, s.cameras, editSlots);
+    Program.render($("program"), s.layout, s.cameras, editSlots, soundOpts(s));
     document.querySelectorAll(".seg.lay").forEach((b) => b.classList.toggle("on", b.dataset.mode === s.layout.mode));
     const shown = s.cameras.filter((c) => c.status !== "DISABLED");
     const live = shown.filter((c) => c.status === "LIVE").length;
@@ -274,7 +274,20 @@
     $("btn-slots").classList.toggle("on", editSlots);
     $("btn-slots").setAttribute("aria-pressed", editSlots);
     $("program")._key = null;            // rebuild with / without the pickers
-    if (state) Program.render($("program"), state.layout, state.cameras, editSlots);
+    if (state) Program.render($("program"), state.layout, state.cameras, editSlots, soundOpts(state));
+  });
+  // camera sound: the chosen camera plays on this console and on the audience screens
+  const clicked = () => !navigator.userActivation || navigator.userActivation.hasBeenActive;
+  function soundOpts(s) {
+    return { choice: s.screen && s.screen.audio, allowed: clicked(), buttons: true };
+  }
+  $("program").addEventListener("click", (e) => {
+    const b = e.target.closest(".slot-sound");
+    if (!b || !state) return;
+    api("/api/screen", { audio: b.classList.contains("on") ? "off" : b.dataset.cam });
+  });
+  document.addEventListener("pointerdown", () => {
+    setTimeout(() => { if (state) Program.applySound($("program"), state.layout, state.cameras, state.screen && state.screen.audio, clicked()); }, 0);
   });
   $("program").addEventListener("change", (e) => {
     const sel = e.target.closest("select.slot-pick");

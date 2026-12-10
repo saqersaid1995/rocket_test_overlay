@@ -70,9 +70,38 @@ def _find(data: bytes, path: list[str], start: int = 0, end: int | None = None):
     return None
 
 
-def fragment_info(moof: bytes) -> tuple[bool, int]:
-    """(starts with a key frame, number of video frames) for one moof box."""
-    loc = _find(moof, ["moof", "traf"])
+def video_track_id(moov: bytes) -> int | None:
+    """track_ID of the video track (the stream may also carry a sound track)."""
+    loc = _find(moov, ["moov"])
+    if not loc:
+        return None
+    for kind, s, e in _children(moov, *loc):
+        if kind == "trak" and _video_codec(moov, s, e):
+            tkhd = _find(moov, ["tkhd"], s, e)
+            if tkhd:
+                ts, _ = tkhd
+                off = ts + (20 if moov[ts] == 1 else 12)     # version 1 has 64-bit times
+                return int.from_bytes(moov[off:off + 4], "big")
+    return None
+
+
+def fragment_info(moof: bytes, track_id: int | None = None) -> tuple[bool, int]:
+    """(starts with a key frame, number of video frames) for one moof box.
+    With track_id, only that track counts: a piece holding only sound is not a key frame."""
+    top = _find(moof, ["moof"])
+    if not top:
+        return False, 0
+    loc = None
+    for kind, ts_, te_ in _children(moof, *top):
+        if kind != "traf":
+            continue
+        if track_id is None:
+            loc = (ts_, te_)
+            break
+        hd = _find(moof, ["tfhd"], ts_, te_)
+        if hd and int.from_bytes(moof[hd[0] + 4:hd[0] + 8], "big") == track_id:
+            loc = (ts_, te_)
+            break
     if not loc:
         return False, 0
     s, e = loc
@@ -113,8 +142,28 @@ def fragment_info(moof: bytes) -> tuple[bool, int]:
 
 
 def codec_mime(moov: bytes) -> str | None:
-    """MIME type with codec string for MediaSource.isTypeSupported()."""
-    stsd = _find(moov, ["moov", "trak", "mdia", "minf", "stbl", "stsd"])
+    """MIME type with codec string(s) for MediaSource.isTypeSupported(): the video,
+    plus AAC sound when the stream carries it."""
+    loc = _find(moov, ["moov"])
+    if not loc:
+        return None
+    video, audio = None, False
+    for kind, s, e in _children(moov, *loc):
+        if kind != "trak":
+            continue
+        v = _video_codec(moov, s, e)
+        if v and not video:
+            video = v
+        stsd = _find(moov, ["mdia", "minf", "stbl", "stsd"], s, e)
+        if stsd and any(k == "mp4a" for k, _, _ in _children(moov, stsd[0] + 8, stsd[1])):
+            audio = True
+    if not video:
+        return None
+    return f'video/mp4; codecs="{video}{", mp4a.40.2" if audio else ""}"'
+
+
+def _video_codec(moov: bytes, start: int, end: int) -> str | None:
+    stsd = _find(moov, ["mdia", "minf", "stbl", "stsd"], start, end)
     if not stsd:
         return None
     s, e = stsd
@@ -124,8 +173,8 @@ def codec_mime(moov: bytes) -> str | None:
             if cfg:
                 cs, _ = cfg
                 prof, compat, level = moov[cs + 1], moov[cs + 2], moov[cs + 3]
-                return f'video/mp4; codecs="{kind}.{prof:02x}{compat:02x}{level:02x}"'
-            return f'video/mp4; codecs="{kind}.640033"'
+                return f'{kind}.{prof:02x}{compat:02x}{level:02x}'
+            return f'{kind}.640033'
         if kind in ("hvc1", "hev1"):
             cfg = _find(moov, ["hvcC"], es + 78, ee)
             if cfg:
@@ -139,6 +188,6 @@ def codec_mime(moov: bytes) -> str | None:
                 constraints = moov[cs + 6:cs + 12].rstrip(b"\x00")
                 level = moov[cs + 12]
                 cons = "".join(f".{x:X}" for x in constraints) or ".0"
-                return f'video/mp4; codecs="{kind}.{space}{profile}.{compat_rev:X}.{tier}{level}{cons}"'
-            return f'video/mp4; codecs="{kind}.1.6.L153.B0"'
+                return f'{kind}.{space}{profile}.{compat_rev:X}.{tier}{level}{cons}'
+            return f'{kind}.1.6.L153.B0'
     return None

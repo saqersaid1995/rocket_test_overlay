@@ -33,7 +33,7 @@
     clockOffset = s.server_time - Date.now() / 1000;
     document.body.dataset.state = s.state;
     if ($("title").textContent !== s.title) { $("title").textContent = s.title; document.title = s.title; }
-    Program.render($("program"), s.layout, s.cameras, false);
+    Program.render($("program"), s.layout, s.cameras, false, liveSound(s));
     renderReel(s.screen);
     if (s.state === "COUNTDOWN" && s.t_minus !== null) countdownEnd = performance.now() + s.t_minus * 1000;
     else countdownEnd = null;
@@ -108,7 +108,17 @@
   reel.addEventListener("ended", () => { reelIdx++; playIdx(); });
   reel.addEventListener("error", () => { if (reelKey) setTimeout(() => { reelIdx++; playIdx(); }, 1000); });
   // browsers start a video muted until someone clicks the page once
-  document.addEventListener("click", () => { reel.muted = false; });
+  const clicked = () => !navigator.userActivation || navigator.userActivation.hasBeenActive;
+  function liveSound(s) {
+    const clips = !!(s.screen && s.screen.source === "clips" && s.screen.playlist.length);
+    const hint = $("sound-hint");
+    if (hint) hint.hidden = clicked();
+    return { choice: s.screen && s.screen.audio, allowed: clicked() && !clips };
+  }
+  document.addEventListener("click", () => {
+    reel.muted = false;
+    if (s) Program.render($("program"), s.layout, s.cameras, false, liveSound(s));
+  });
 
   // full screen + hide the pointer when idle
   const full = () => (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen()).catch(() => {});

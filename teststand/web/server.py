@@ -183,7 +183,7 @@ def create_app(system) -> Flask:
     def screen_set():
         body = request.get_json(silent=True) or {}
         try:
-            snap = system.screen.set(body.get("source"), body.get("playlist"), body.get("order"))
+            snap = system.screen.set(body.get("source"), body.get("playlist"), body.get("order"), body.get("audio"))
         except ValueError as exc:
             return fail(str(exc), 400)
         if "source" in body:
