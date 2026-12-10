@@ -148,7 +148,7 @@ String frameFromCanonical(const String &canonical) {
 String makeHelloFrame() {
   // Keys intentionally match Python json.dumps(sort_keys=True,separators=(",",":"))
   String canonical = "{\"boot_id\":\"" + bootId +
-    "\",\"channels\":[\"pressure_mbar\",\"voltage_uv\"],\"device_id\":\"PT-01\",\"firmware\":\"esp32-pressure-edge/1+ota+hw+ign\",\"protocol\":\"SMTCS-EDGE/1\",\"type\":\"HELLO\"}";
+    "\",\"channels\":[\"pressure_mbar\",\"voltage_uv\"],\"device_id\":\"PT-01\",\"firmware\":\"esp32-pressure-edge/1+ota+hw+ign4\",\"protocol\":\"SMTCS-EDGE/1\",\"type\":\"HELLO\"}";
   return frameFromCanonical(canonical);
 }
 
@@ -211,30 +211,35 @@ String frameStringField(const String &line, const char *key) {
 }
 
 // ============================================================================
-//  IGNITION / RELAY MODULE
+//  IGNITION / RELAY MODULE  (4 launch channels)
 // ----------------------------------------------------------------------------
-//  Receives IGN_ARM / IGN_FIRE / IGN_SAFE from the test-stand console over the
-//  same Ethernet TCP link as the pressure data, and drives two outputs:
+//  Receives IGN_ARM / IGN_FIRE / IGN_SAFE / IGN_TEST / IGN_PINS from the PC
+//  (SFT STELLAR or LCS STELLAR) over the Ethernet TCP link.
 //
-//    IGN_ARM_PIN   HIGH while ARMED  -> arming relay (series with the igniter)
-//    IGN_FIRE_PIN  HIGH for pulse_ms -> fire relay / MOSFET
+//    channel 0..3  one fire relay each (launch 1..4). Pin -1 = not wired.
+//    IGN_ARM_PIN   HIGH while ARMED (optional arming relay, -1 = none)
 //
-//  Wire the igniter so current flows ONLY when BOTH relays are closed.
+//  The fire pins are set from the PC (IGN_PINS, only while SAFE) and kept in
+//  flash. Default: channel 0 on GPIO 15, channels 1-3 not wired, so SFT STELLAR
+//  works unchanged (IGN_FIRE without "ch" = channel 0).
 //
 //  Safety rules enforced here, independent of the PC:
 //    * Outputs are driven LOW as the very first thing at boot.
 //    * ARMED expires if no IGN_ARM keep-alive arrives for IGN_DEADMAN_MS.
 //    * FIRE is accepted only while ARMED; pulse is capped at IGN_MAX_PULSE_MS.
+//    * Only one channel fires at a time.
 //    * Frames with a bad CRC32 or a different target are ignored.
 //    * Ethernet link to the console lost -> SAFE immediately.
-//    * After a fire pulse the node returns to SAFE (must be re-armed).
+//    * After a fire pulse the node stays ARMED only while keep-alives continue.
 //    * Relay test (IGN_TEST): from SAFE only, one relay at a time, max 1000 ms.
+//    * Only pins in IGN_ALLOWED_PINS can be used as fire pins.
 //
-//  !! CHECK IGN_ARM_PIN / IGN_FIRE_PIN AGAINST YOUR WIRING BEFORE UPLOADING !!
-//  !! First test with an LED or a lamp instead of an igniter.              !!
+//  !! First test with an LED or a lamp instead of an igniter. !!
 // ============================================================================
 
-static const int IGN_FIRE_PIN = 15;    // relay (LED) input wired to GPIO 15
+static const int IGN_CHANNELS = 4;
+static const int IGN_DEFAULT_PINS[IGN_CHANNELS] = {15, -1, -1, -1};
+static const int IGN_ALLOWED_PINS[] = {2, 4, 13, 14, 15, 16, 17};
 static const int IGN_ARM_PIN  = -1;    // no arming relay
 static const bool IGN_ACTIVE_HIGH = true;
 static const uint32_t IGN_DEADMAN_MS = 1500;
@@ -245,22 +250,55 @@ static const char *IGN_DEVICE_ID = "PT-01";
 
 enum IgnState { IGN_SAFE_STATE, IGN_ARMED_STATE, IGN_FIRING_STATE, IGN_TEST_STATE };
 IgnState ignState = IGN_SAFE_STATE;
+int ignPins[IGN_CHANNELS] = {15, -1, -1, -1};
 uint32_t ignLastArmMs = 0;
 uint32_t ignFireStartMs = 0;
 uint32_t ignPulseMs = 0;
 uint32_t ignFireCount = 0;
 uint32_t ignLastStatusMs = 0;
-int ignTestPin = -1;
+int ignActivePin = -1;     // pin currently driven by FIRE or TEST
+int ignFireCh = -1;        // channel of the last FIRE
 
 void ignWrite(int pin, bool on) {
   if (pin < 0) return;
   digitalWrite(pin, (on == IGN_ACTIVE_HIGH) ? HIGH : LOW);
 }
 
-// Call as the FIRST line of setup().
+bool ignPinAllowed(int pin) {
+  if (pin == -1) return true;
+  if ((pin == 16 || pin == 17) && psramFound()) return false;   // WROVER: PSRAM pins
+  for (int p : IGN_ALLOWED_PINS) if (p == pin) return true;
+  return false;
+}
+
+bool ignIsFirePin(int pin) {
+  if (pin < 0) return false;
+  for (int i = 0; i < IGN_CHANNELS; ++i) if (ignPins[i] == pin) return true;
+  return false;
+}
+
+void ignAllOff() {
+  for (int i = 0; i < IGN_CHANNELS; ++i) ignWrite(ignPins[i], false);
+  ignWrite(IGN_ARM_PIN, false);
+  ignActivePin = -1;
+}
+
 void ignitionSetup() {
-  if (IGN_FIRE_PIN >= 0) { pinMode(IGN_FIRE_PIN, OUTPUT); ignWrite(IGN_FIRE_PIN, false); }
-  if (IGN_ARM_PIN >= 0)  { pinMode(IGN_ARM_PIN, OUTPUT);  ignWrite(IGN_ARM_PIN, false); }
+  // the default fire pin goes LOW first, before reading flash
+  for (int i = 0; i < IGN_CHANNELS; ++i) {
+    if (IGN_DEFAULT_PINS[i] >= 0) { pinMode(IGN_DEFAULT_PINS[i], OUTPUT); ignWrite(IGN_DEFAULT_PINS[i], false); }
+  }
+  Preferences p;
+  p.begin("ign", true);
+  for (int i = 0; i < IGN_CHANNELS; ++i) {
+    int pin = p.getInt((String("pin") + i).c_str(), IGN_DEFAULT_PINS[i]);
+    ignPins[i] = ignPinAllowed(pin) ? pin : -1;
+  }
+  p.end();
+  for (int i = 0; i < IGN_CHANNELS; ++i) {
+    if (ignPins[i] >= 0) { pinMode(ignPins[i], OUTPUT); ignWrite(ignPins[i], false); }
+  }
+  if (IGN_ARM_PIN >= 0) { pinMode(IGN_ARM_PIN, OUTPUT); ignWrite(IGN_ARM_PIN, false); }
   ignState = IGN_SAFE_STATE;
 }
 
@@ -273,14 +311,23 @@ const char *ignStateName() {
   }
 }
 
+String ignPinsText() {
+  String t;
+  for (int i = 0; i < IGN_CHANNELS; ++i) { if (i) t += ','; t += String(ignPins[i]); }
+  return t;
+}
+
 void ignSendStatus() {
   if (!edgeClient.connected()) return;
   // keys in sorted order so the PC can verify the CRC
   String canonical = String("{\"ads_ready\":") + (adsReady ? "true" : "false") +
     ",\"boot_id\":\"" + bootId +
-    "\",\"device_id\":\"" + String(IGN_DEVICE_ID) +
-    "\",\"fire_count\":" + String(ignFireCount) +
-    ",\"protocol\":\"SMTCS-EDGE/1\",\"sd_ready\":" + (sdReady ? "true" : "false") +
+    "\",\"channels\":" + String(IGN_CHANNELS) +
+    ",\"device_id\":\"" + String(IGN_DEVICE_ID) +
+    "\",\"fire_ch\":" + String(ignFireCh) +
+    ",\"fire_count\":" + String(ignFireCount) +
+    ",\"pins\":\"" + ignPinsText() +
+    "\",\"protocol\":\"SMTCS-EDGE/1\",\"sd_ready\":" + (sdReady ? "true" : "false") +
     ",\"state\":\"" + String(ignStateName()) +
     "\",\"type\":\"IGN_STATUS\"}";
   String frame = frameFromCanonical(canonical);
@@ -289,8 +336,7 @@ void ignSendStatus() {
 }
 
 void ignGoSafe(const char *why) {
-  ignWrite(IGN_FIRE_PIN, false);
-  ignWrite(IGN_ARM_PIN, false);
+  ignAllOff();
   if (ignState != IGN_SAFE_STATE) {
     Serial.print("[IGN] SAFE: "); Serial.println(why);
     ignState = IGN_SAFE_STATE;
@@ -305,16 +351,52 @@ long ignIntField(const String &line, const char *key, long fallback) {
   return line.substring(p + token.length()).toInt();
 }
 
+void ignSetPins(const String &line) {
+  if (ignState != IGN_SAFE_STATE) { Serial.println("[IGN] pins refused: not SAFE"); ignSendStatus(); return; }
+  int next[IGN_CHANNELS];
+  for (int i = 0; i < IGN_CHANNELS; ++i) {
+    long pin = ignIntField(line, (String("pin") + i).c_str(), -1);
+    if (!ignPinAllowed((int)pin)) { Serial.println("[IGN] pins refused: pin not allowed"); ignSendStatus(); return; }
+    for (int j = 0; j < i; ++j) {
+      if (pin >= 0 && next[j] == pin) { Serial.println("[IGN] pins refused: duplicate"); ignSendStatus(); return; }
+    }
+    next[i] = (int)pin;
+  }
+  ignAllOff();
+  for (int i = 0; i < IGN_CHANNELS; ++i) {   // release pins that are no longer fire pins
+    if (ignPins[i] >= 0) {
+      bool kept = false;
+      for (int j = 0; j < IGN_CHANNELS; ++j) if (next[j] == ignPins[i]) kept = true;
+      if (!kept) pinMode(ignPins[i], INPUT);
+    }
+  }
+  Preferences p;
+  p.begin("ign", false);
+  for (int i = 0; i < IGN_CHANNELS; ++i) {
+    ignPins[i] = next[i];
+    p.putInt((String("pin") + i).c_str(), next[i]);
+    if (next[i] >= 0) { pinMode(next[i], OUTPUT); ignWrite(next[i], false); }
+  }
+  p.end();
+  Serial.print("[IGN] pins "); Serial.println(ignPinsText());
+  ignSendStatus();
+}
+
 // Called for every line received from the console.
 void ignitionHandleLine(const String &line) {
   if (line.indexOf("\"type\":\"IGN_") < 0) return;
   if (!frameCrcValid(line)) { Serial.println("[IGN] frame rejected: CRC"); return; }
   if (line.indexOf(String("\"target\":\"") + IGN_DEVICE_ID + "\"") < 0) return;
 
-  if (line.indexOf("\"type\":\"IGN_TEST\"") >= 0) {
+  if (line.indexOf("\"type\":\"IGN_PINS\"") >= 0) {
+    ignSetPins(line);
+  } else if (line.indexOf("\"type\":\"IGN_TEST\"") >= 0) {
     bool fireRelay = line.indexOf("\"relay\":\"fire\"") >= 0;
     bool armRelay = line.indexOf("\"relay\":\"arm\"") >= 0;
-    int pin = fireRelay ? IGN_FIRE_PIN : (armRelay ? IGN_ARM_PIN : -1);
+    long ch = ignIntField(line, "ch", 0);
+    int pin = -1;
+    if (fireRelay && ch >= 0 && ch < IGN_CHANNELS) pin = ignPins[ch];
+    if (armRelay) pin = IGN_ARM_PIN;
     if (ignState != IGN_SAFE_STATE || pin < 0) {
       Serial.println("[IGN] relay test refused");
       ignSendStatus();
@@ -323,12 +405,12 @@ void ignitionHandleLine(const String &line) {
     long pulse = ignIntField(line, "pulse_ms", 300);
     if (pulse < 50) pulse = 50;
     if (pulse > (long)IGN_MAX_TEST_MS) pulse = IGN_MAX_TEST_MS;
-    ignTestPin = pin;
+    ignActivePin = pin;
     ignPulseMs = (uint32_t)pulse;
     ignFireStartMs = millis();
     ignState = IGN_TEST_STATE;
     ignWrite(pin, true);   // only this one relay
-    Serial.print("[IGN] relay test "); Serial.println(fireRelay ? "FIRE" : "ARM");
+    Serial.print("[IGN] relay test pin "); Serial.println(pin);
     ignSendStatus();
   } else if (line.indexOf("\"type\":\"IGN_SAFE\"") >= 0) {
     ignGoSafe("IGN_SAFE from console");
@@ -343,8 +425,10 @@ void ignitionHandleLine(const String &line) {
       ignSendStatus();
     }
   } else if (line.indexOf("\"type\":\"IGN_FIRE\"") >= 0) {
-    if (ignState != IGN_ARMED_STATE || millis() - ignLastArmMs > IGN_DEADMAN_MS) {
-      Serial.println("[IGN] FIRE refused: not armed");
+    long ch = ignIntField(line, "ch", 0);
+    int pin = (ch >= 0 && ch < IGN_CHANNELS) ? ignPins[ch] : -1;
+    if (ignState != IGN_ARMED_STATE || millis() - ignLastArmMs > IGN_DEADMAN_MS || pin < 0) {
+      Serial.println("[IGN] FIRE refused");
       ignSendStatus();
       return;
     }
@@ -355,8 +439,10 @@ void ignitionHandleLine(const String &line) {
     ignFireStartMs = millis();
     ignState = IGN_FIRING_STATE;
     ignFireCount++;
-    ignWrite(IGN_FIRE_PIN, true);
-    Serial.print("[IGN] FIRE "); Serial.print(ignPulseMs); Serial.println(" ms");
+    ignFireCh = (int)ch;
+    ignActivePin = pin;
+    ignWrite(pin, true);
+    Serial.print("[IGN] FIRE ch "); Serial.print(ch); Serial.print(" "); Serial.print(ignPulseMs); Serial.println(" ms");
     ignSendStatus();
   }
 }
@@ -373,8 +459,15 @@ void ignitionService() {
   } else if (ignState == IGN_TEST_STATE && now - ignFireStartMs >= ignPulseMs) {
     ignGoSafe("relay test complete");
   } else if (ignState == IGN_FIRING_STATE && now - ignFireStartMs >= ignPulseMs) {
-    ignWrite(IGN_FIRE_PIN, false);
-    ignGoSafe("pulse complete");
+    ignWrite(ignActivePin, false);
+    ignActivePin = -1;
+    if (now - ignLastArmMs <= IGN_DEADMAN_MS) {
+      ignState = IGN_ARMED_STATE;          // still armed for the next launch
+      Serial.println("[IGN] pulse complete, ARMED");
+      ignSendStatus();
+    } else {
+      ignGoSafe("pulse complete");
+    }
   }
   if (now - ignLastStatusMs >= IGN_STATUS_PERIOD_MS) ignSendStatus();
 }
@@ -454,7 +547,6 @@ static const PinUse USED_PINS[] = {
   {21, "I2C SDA"}, {22, "I2C SCL"},
   {25, "ETH SCK"}, {26, "ETH MISO"}, {27, "ETH MOSI"}, {32, "ETH CS"}, {33, "ETH RST"},
   {1, "USB serial TX"}, {3, "USB serial RX"},
-  {15, "Relay (FIRE)"},
 };
 static const uint8_t I2C_USED[] = {0x48};                           // ADS1115
 // When you add a sensor in code, add its pin(s) to USED_PINS / its address to I2C_USED
@@ -480,6 +572,7 @@ String hwReportCanonical() {
   first = true;
   for (int pin : PROBE_PINS) {
     if ((pin == 16 || pin == 17) && psramFound()) continue;   // WROVER: 16/17 belong to PSRAM
+    if (ignIsFirePin(pin)) continue;                         // fire relay output: never probe it
     pinMode(pin, INPUT_PULLUP);   delayMicroseconds(200); int up = digitalRead(pin);
     pinMode(pin, INPUT_PULLDOWN); delayMicroseconds(200); int down = digitalRead(pin);
     pinMode(pin, INPUT);          // back to high impedance
@@ -504,6 +597,12 @@ String hwReportCanonical() {
   for (const PinUse &u : USED_PINS) {
     if (!first) used += ',';
     used += "{\"pin\":" + String(u.pin) + ",\"use\":\"" + u.use + "\"}";
+    first = false;
+  }
+  for (int i = 0; i < IGN_CHANNELS; ++i) {
+    if (ignPins[i] < 0) continue;
+    if (!first) used += ',';
+    used += "{\"pin\":" + String(ignPins[i]) + ",\"use\":\"Relay (FIRE " + String(i + 1) + ")\"}";
     first = false;
   }
   used += "]";

@@ -1,13 +1,13 @@
-"""Start the test-stand console.
+"""Start LCS STELLAR, the launch control console.
 
     python -m teststand.app --config config.yaml
 
 Wiring between the sections happens here and only here:
 
-    telemetry  → recorder (samples)        telemetry → ignition (link OK?)
-    ignition   → recorder (countdown/fire/abort → start/stop recording)
+    telemetry  → launch   (ESP32 link OK?)
+    launch     → recorder (countdown/launch/abort → start/stop recording)
     recorder   → cameras  (start/stop video files)
-    web        → all of them (status + operator commands)
+    web        → all of them (status + operator commands, audience screen)
 """
 from __future__ import annotations
 
@@ -17,6 +17,7 @@ import os
 import signal
 import socket
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -35,19 +36,22 @@ class System:
         self.cfg_path = Path(cfg_path) if cfg_path else Path("config.yaml")
         self.hub = TelemetryHub(cfg["telemetry"])
         self.cameras = CameraBank(cfg["cameras"])
-        from .thrust import ThrustModel
-        self.thrust = ThrustModel(cfg["thrust"])
-        self.recorder = Recorder(cfg["recorder"], self.hub, self.cameras, self.thrust)
         driver = make_driver(cfg["ignition"], self.hub)
-        self.ignition = IgnitionController(cfg["ignition"], driver, self.hub.link_ok)
+        self.ignition = IgnitionController(cfg["ignition"], cfg["launch"]["pads"], driver, self.hub.link_ok)
+        self.recorder = Recorder(cfg["recorder"], self.cameras, self.ignition.pad_name)
         self.ignition.on("countdown", self.recorder.on_countdown)
         self.ignition.on("fire", self.recorder.on_fire)
         self.ignition.on("safe", self.recorder.on_safe)
+        if hasattr(driver, "on_hello"):          # ESP32 (re)connected: give it the pad pins
+            driver.on_hello.append(lambda: threading.Timer(0.5, self.ignition.sync_pins).start())
         from .firmware import FirmwareManager
         data_dir = Path(cfg["recorder"]["directory"]).resolve().parent
         self.firmware = FirmwareManager(cfg["firmware"], data_dir, self.hub)
         from .hardware import HardwareMonitor
         self.hardware = HardwareMonitor(self.hub)
+        from .layout import Layout
+        self.layout = Layout(data_dir / "layout.json",
+                             lambda: [c["id"] for c in self.cameras.snapshot() if c.get("status") != "DISABLED"])
 
     def start(self) -> None:
         self.hub.start()
@@ -78,7 +82,7 @@ def _wait_for_ports(ports: list[int], timeout: float = 20) -> None:
 
 
 def main(argv: list[str] | None = None) -> None:
-    parser = argparse.ArgumentParser(description="SFT STELLAR - test-stand console")
+    parser = argparse.ArgumentParser(description="LCS STELLAR - launch control console")
     parser.add_argument("--config", default="config.yaml")
     parser.add_argument("--port", type=int, help="web port (overrides config)")
     parser.add_argument("--log", help="write console output to this file (used by the desktop launcher)")
@@ -118,13 +122,14 @@ def main(argv: list[str] | None = None) -> None:
     signal.signal(signal.SIGTERM, shutdown)
 
     ign = cfg["ignition"]
-    print(f"\n  SFT STELLAR {updater.version()} - Stellar Kinetics test-stand console")
+    print(f"\n  LCS STELLAR {updater.version()} - Stellar Kinetics launch control")
     print(f"  Console:    http://localhost:{cfg['web']['port']}")
+    print(f"  Audience:   http://<this PC's IP>:{cfg['web']['port']}/live")
     print(f"  Telemetry:  waiting for ESP32 on TCP port {cfg['telemetry']['listen_port']}")
-    print(f"  Ignition:   {ign['driver'].upper()} driver"
+    print(f"  Launch:     {ign['driver'].upper()} driver"
           + ("  (PHYSICAL OUTPUT)" if ign["driver"] == "esp32" else "  (no physical output)"))
     print(f"  Cameras:    {len(cfg['cameras'])}\n")
-    events.log("SYSTEM", f"SFT STELLAR {updater.version()} started")
+    events.log("SYSTEM", f"LCS STELLAR {updater.version()} started")
     app.run(host=cfg["web"]["host"], port=cfg["web"]["port"], threaded=True, use_reloader=False)
 
 

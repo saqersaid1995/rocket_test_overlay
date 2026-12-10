@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{{ cfg.audience.title }}</title>
+<link rel="icon" href="{{ url_for('static', filename='favicon.png') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='console.css') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='launch.css') }}">
+</head>
+<body class="live-page" data-state="SAFE">
+<main class="live" aria-label="Live launch broadcast">
+  <div class="program" id="program" data-mode="single"></div>
+
+  <header class="live-top">
+    <div class="live-brand"><img src="{{ url_for('static', filename='logo.svg') }}" alt=""><span>STELLAR</span></div>
+    <div class="live-title" id="title">{{ cfg.audience.title }}</div>
+    <span class="grow"></span>
+    <span class="live-badge"><span class="dot"></span>LIVE</span>
+    <span class="live-clock" id="clock">--:--:--</span>
+  </header>
+
+  <div class="live-lower">
+    <div class="t-label" id="t-label">Ready</div>
+    <div class="countdown" id="countdown">T−00:10</div>
+    <ol class="padstrip" id="padstrip" aria-label="Rockets"></ol>
+  </div>
+
+  <div class="live-flash" aria-hidden="true"></div>
+  <p class="live-offline" id="offline" hidden>Connecting to launch control…</p>
+  <button class="live-full small" id="btn-full" title="Full screen (F)">Full screen</button>
+</main>
+<script src="{{ url_for('static', filename='camplayer.js') }}"></script>
+<script src="{{ url_for('static', filename='program.js') }}"></script>
+<script src="{{ url_for('static', filename='live.js') }}"></script>
+</body>
+</html>

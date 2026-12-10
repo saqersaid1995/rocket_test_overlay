@@ -1,6 +1,6 @@
-"""SFT STELLAR desktop launcher (Windows shortcut target).
+"""LCS STELLAR desktop launcher (Windows shortcut target).
 
-Double-click the SFT STELLAR icon -> this script:
+Double-click the LCS STELLAR icon -> this script:
   1. starts the console server in the background if it is not already running
   2. waits until it answers
   3. opens it in its own app window (Microsoft Edge / Chrome app mode)
@@ -26,9 +26,9 @@ def web_port() -> int:
     try:
         import yaml
         cfg = yaml.safe_load(CONFIG.read_text(encoding="utf-8")) or {}
-        return int((cfg.get("web") or {}).get("port", 5050))
+        return int((cfg.get("web") or {}).get("port", 5060))
     except Exception:  # noqa: BLE001
-        return 5050
+        return 5060
 
 
 def alive(url: str) -> bool:
@@ -42,7 +42,7 @@ def alive(url: str) -> bool:
 def message(text: str) -> None:
     try:
         import ctypes
-        ctypes.windll.user32.MessageBoxW(0, text, "SFT STELLAR", 0x10)
+        ctypes.windll.user32.MessageBoxW(0, text, "LCS STELLAR", 0x10)
     except Exception:  # noqa: BLE001
         print(text)
 
@@ -60,7 +60,7 @@ def start_server() -> None:
 
 def open_window(url: str) -> None:
     local = os.environ.get("LOCALAPPDATA", str(Path.home()))
-    profile = Path(local) / "SFT STELLAR" / "window"
+    profile = Path(local) / "LCS STELLAR" / "window"
     candidates = [
         Path(os.environ.get("PROGRAMFILES(X86)", r"C:\Program Files (x86)")) / "Microsoft/Edge/Application/msedge.exe",
         Path(os.environ.get("PROGRAMFILES", r"C:\Program Files")) / "Microsoft/Edge/Application/msedge.exe",
@@ -89,7 +89,7 @@ def main() -> None:
                 tail = "\n".join(LOG.read_text(encoding="utf-8", errors="replace").splitlines()[-12:])
             except OSError:
                 pass
-            message(f"SFT STELLAR could not start.\n\nLog: {LOG}\n\n{tail}")
+            message(f"LCS STELLAR could not start.\n\nLog: {LOG}\n\n{tail}")
             return
     open_window(url)
 

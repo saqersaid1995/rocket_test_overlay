@@ -1,13 +1,14 @@
-# SFT STELLAR - Windows installer
-# Installs (or repairs) SFT STELLAR for the current user:
+# LCS STELLAR - Windows installer
+# Installs (or repairs) LCS STELLAR (launch control) for the current user:
 #   Git + Python (via winget if missing) -> clone from GitHub -> Python environment
-#   -> config.yaml -> Desktop and Start Menu shortcuts with the SFT STELLAR icon.
+#   -> config.yaml -> Desktop and Start Menu shortcuts with the LCS STELLAR icon.
+# Installs next to SFT STELLAR in its own folder; the two never share files.
 # Safe to run again: it repairs and updates an existing install.
 
 $ErrorActionPreference = 'Stop'
 $Repo    = 'https://github.com/saqersaid1995/rocket_test_overlay.git'
-$Branch  = 'teststand/console'
-$AppName = 'SFT STELLAR'
+$Branch  = 'launch/console'
+$AppName = 'LCS STELLAR'
 
 function Step($t) { Write-Host "`n==> $t" -ForegroundColor Cyan }
 function Ok($t)   { Write-Host "    $t" -ForegroundColor Green }
@@ -34,7 +35,7 @@ function Find-Python {
 
 Write-Host "============================================" -ForegroundColor DarkCyan
 Write-Host "   $AppName  -  Installer"                   -ForegroundColor White
-Write-Host "   Stellar Kinetics test-stand console"      -ForegroundColor DarkGray
+Write-Host "   Stellar Kinetics launch control"          -ForegroundColor DarkGray
 Write-Host "============================================" -ForegroundColor DarkCyan
 
 # ---- where to install --------------------------------------------------------
@@ -73,7 +74,7 @@ $PyExe = $Py[0]; $PyArgs = @($Py | Select-Object -Skip 1)
 Ok (& $PyExe @PyArgs --version)
 
 # ---- Get the code ------------------------------------------------------------
-Step 'Getting SFT STELLAR from GitHub'
+Step 'Getting LCS STELLAR from GitHub'
 if (Test-Path (Join-Path $Target '.git')) {
     git -C $Target fetch origin $Branch
     if ($LASTEXITCODE -ne 0) { Fail 'Could not reach GitHub. Check the internet connection / GitHub sign-in.' }
@@ -109,14 +110,14 @@ Step 'Settings'
 $Cfg = Join-Path $Target 'config.yaml'
 if (-not (Test-Path $Cfg)) {
     Copy-Item (Join-Path $Target 'config.example.yaml') $Cfg
-    Ok 'Created config.yaml (ignition starts in SIMULATION mode)'
+    Ok 'Created config.yaml (launch control starts in SIMULATION mode)'
 } else {
     Ok 'Kept your existing config.yaml'
 }
 
 # ---- Shortcuts ---------------------------------------------------------------
 Step 'Creating shortcuts'
-$Icon = Join-Path $Target 'assets\sft_stellar.ico'
+$Icon = Join-Path $Target 'assets\lcs_stellar.ico'
 $Shell = New-Object -ComObject WScript.Shell
 $Places = @(
     [Environment]::GetFolderPath('Desktop'),
@@ -129,26 +130,26 @@ foreach ($dir in $Places) {
     $lnk.Arguments        = "`"$(Join-Path $Target 'launcher.pyw')`""
     $lnk.WorkingDirectory = $Target
     $lnk.IconLocation     = "$Icon,0"
-    $lnk.Description      = 'SFT STELLAR - Stellar Kinetics test-stand console'
+    $lnk.Description      = 'LCS STELLAR - Stellar Kinetics launch control'
     $lnk.Save()
     Ok "$dir\$AppName.lnk"
 }
 $cfgLnk = $Shell.CreateShortcut((Join-Path $Places[1] "$AppName settings.lnk"))
 $cfgLnk.TargetPath = 'notepad.exe'; $cfgLnk.Arguments = "`"$Cfg`""; $cfgLnk.Save()
 
-# ---- Firewall (the ESP32 connects to this PC on TCP 9100) ---------------------
-Step 'Firewall rule for the ESP32 (TCP 9100)'
-$rule = Get-NetFirewallRule -DisplayName "$AppName telemetry" -ErrorAction SilentlyContinue
+# ---- Firewall (ESP32 on TCP 9100, audience screens on TCP 5060) ---------------
+Step 'Firewall rule for the ESP32 (TCP 9100) and the audience screens (TCP 5060)'
+$rule = Get-NetFirewallRule -DisplayName $AppName -ErrorAction SilentlyContinue
 if ($rule) {
     Ok 'Already present'
 } else {
-    Write-Host '    Windows will ask for permission (UAC) to open port 9100 for the ESP32.'
-    $cmd = "New-NetFirewallRule -DisplayName '$AppName telemetry' -Direction Inbound -Protocol TCP -LocalPort 9100 -Action Allow -Profile Any | Out-Null"
+    Write-Host '    Windows will ask for permission (UAC) to open ports 9100 and 5060.'
+    $cmd = "New-NetFirewallRule -DisplayName '$AppName' -Direction Inbound -Protocol TCP -LocalPort 9100,5060 -Action Allow -Profile Any | Out-Null"
     try {
         Start-Process powershell -Verb RunAs -Wait -WindowStyle Hidden -ArgumentList '-NoProfile', '-Command', $cmd
-        Ok 'Port 9100 opened'
+        Ok 'Ports 9100 and 5060 opened'
     } catch {
-        Write-Host '    Skipped. If the ESP32 cannot connect, allow Python when Windows asks.' -ForegroundColor Yellow
+        Write-Host '    Skipped. Later: Settings > System check > Fix firewall.' -ForegroundColor Yellow
     }
 }
 
@@ -156,5 +157,5 @@ Write-Host "`n============================================" -ForegroundColor Dar
 Write-Host "   $AppName installed." -ForegroundColor Green
 Write-Host "   Open it from the Desktop icon or the Start Menu."
 Write-Host "============================================`n" -ForegroundColor DarkCyan
-$open = Read-Host 'Open SFT STELLAR now? (Y/n)'
+$open = Read-Host 'Open LCS STELLAR now? (Y/n)'
 if ($open -ne 'n') { Start-Process $VPyw -ArgumentList "`"$(Join-Path $Target 'launcher.pyw')`"" -WorkingDirectory $Target }

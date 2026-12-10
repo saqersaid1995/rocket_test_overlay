@@ -2,7 +2,7 @@
 <!doctype html>
 <html lang="en">
 <head>
-{{ ui.head("SFT STELLAR · Hardware") }}
+{{ ui.head("LCS STELLAR · Hardware") }}
 </head>
 <body>
 {{ ui.topbar("hardware", version) }}
@@ -57,7 +57,7 @@ async function load() {
       }).join("");
     }
     $("hw-rows").innerHTML = html;
-  } catch (e) { $("hw-meta").textContent = "SFT STELLAR server not reachable."; }
+  } catch (e) { $("hw-meta").textContent = "LCS STELLAR server not reachable."; }
 }
 async function scan() {
   const r = await (await fetch("/api/hardware/scan", {method: "POST"})).json();

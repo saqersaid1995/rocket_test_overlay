@@ -1,4 +1,4 @@
-{# Shared page chrome for every SFT STELLAR page #}
+{# Shared page chrome for every LCS STELLAR page #}
 {% macro head(title) -%}
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -9,7 +9,7 @@
 
 {% macro topbar(page, version) -%}
 <header class="topbar">
-  <a class="brand" href="/" aria-label="SFT STELLAR console">
+  <a class="brand" href="/" aria-label="LCS STELLAR console">
     <img class="logo" src="{{ url_for('static', filename='logo.svg') }}" alt="">
     <span class="wordmark">STELLAR</span>
   </a>
@@ -18,11 +18,12 @@
     <a href="/hardware" {% if page == 'hardware' %}class="on" aria-current="page"{% endif %}>Hardware</a>
     <a href="/firmware" {% if page == 'firmware' %}class="on" aria-current="page"{% endif %}>Firmware</a>
     <a href="/settings" {% if page == 'settings' %}class="on" aria-current="page"{% endif %}>Settings</a>
+    <a href="/live" target="_blank" rel="noopener" title="Open the audience screen in a new window">Audience ↗</a>
   </nav>
   <span class="grow"></span>
   {% if caller %}{{ caller() }}{% endif %}
   <div class="status">
-    <span class="pill" id="pill-ign"><span>Ignition</span><b>—</b></span>
+    <span class="pill" id="pill-ign"><span>Launch</span><b>—</b></span>
     <span class="pill" id="pill-rec"><span>Rec</span><b>—</b></span>
   </div>
   <div class="clock"><span class="tminus" id="tminus"></span><span id="clock">--:--:--</span></div>

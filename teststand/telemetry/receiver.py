@@ -287,9 +287,9 @@ class TelemetryHub:
             self._frame_listeners.remove(on_frame)
 
     def link_ok(self) -> bool:
-        """True only while pressure samples are actually arriving."""
+        """True while the ESP32 is connected and talking (status frames every 0.5 s)."""
         with self._lock:
-            return self.stats["connected"] and (time.time() - self.stats["last_batch"]) < self.stale_after
+            return self.stats["connected"] and (time.time() - self.stats["last_rx"]) < self.stale_after
 
     def current_bar(self) -> float | None:
         with self._lock:
@@ -301,12 +301,7 @@ class TelemetryHub:
             state = "OFFLINE"
             batch_age = time.time() - self.stats["last_batch"] if self.stats["last_batch"] else None
             if self.stats["connected"]:
-                if batch_age is not None and batch_age < self.stale_after:
-                    state = "LIVE"
-                elif age is not None and age < 3:
-                    state = "NO DATA"   # ESP32 connected but sends no pressure samples
-                else:
-                    state = "STALE"
+                state = "LIVE" if age is not None and age < self.stale_after else "STALE"
             return {
                 "link": state, "age_s": None if age is None else round(age, 2),
                 "pressure_bar": self._history[-1][2] if self._history and state == "LIVE" else None,

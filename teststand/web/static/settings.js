@@ -1,4 +1,4 @@
-/* SFT STELLAR settings page */
+/* LCS STELLAR settings page */
 (() => {
   "use strict";
   const $ = (id) => document.getElementById(id);
@@ -50,6 +50,7 @@
       (out[sec] = out[sec] || {})[key] = el.type === "checkbox" ? el.checked : el.value;
     });
     out.cameras = [...document.querySelectorAll(".cam-card")].map(readCam);
+    out.launch = collectPads();
     return out;
   }
   function markDirty() { dirty = true; $("savebar").hidden = false; }
@@ -235,7 +236,8 @@
     const j = await (await fetch("/api/settings", { cache: "no-store" })).json();
     original = j.settings;
     fill(original);
-    thrustUi();
+    fillPads(original);
+    audienceUrls();
     $("cam-list").innerHTML = "";
     (original.cameras || []).forEach(addCam);
     dirty = false; $("savebar").hidden = true;
@@ -245,12 +247,12 @@
     $("save").disabled = true; $("save-msg").textContent = "Saving…";
     const j = await post("/api/settings", collect());
     if (!j.ok) { $("save").disabled = false; $("save-msg").textContent = j.error; toast(j.error); return; }
-    $("save-msg").textContent = "Saved. Restarting SFT STELLAR…";
+    $("save-msg").textContent = "Saved. Restarting LCS STELLAR…";
     const t0 = Date.now();
     await new Promise((r) => setTimeout(r, 2500));
     const wait = async () => {
       try { const r = await fetch("/health", { cache: "no-store" }); if (r.ok) { location.reload(); return; } } catch (e) {}
-      if (Date.now() - t0 > 60000) { $("save-msg").textContent = "Restart is taking long — open SFT STELLAR again."; return; }
+      if (Date.now() - t0 > 60000) { $("save-msg").textContent = "Restart is taking long — open LCS STELLAR again."; return; }
       setTimeout(wait, 1000);
     };
     wait();
@@ -307,35 +309,32 @@
     runCheck();
   });
 
-  // ---------------- thrust estimate ----------------
-  const tq = (n) => document.querySelector(`[name="thrust.${n}"]`);
-  const GAMMA = { KNSB: 1.04, KNDX: 1.04, KNSU: 1.044, APCP: 1.2 };
-  let thrustTimer = null;
-  function thrustUi() {
-    const on = tq("enabled").checked;
-    $("thrust-fields").querySelectorAll("input,select").forEach((el) => (el.disabled = !on));
-    $("thrust-preview").hidden = !on;
-    const prop = tq("propellant").value;
-    if (GAMMA[prop]) { tq("gamma").value = GAMMA[prop]; tq("gamma").disabled = true; }
-    if (!on) return;
-    clearTimeout(thrustTimer);
-    thrustTimer = setTimeout(thrustPreview, 250);
+  // ---------------- rockets (launch pads) ----------------
+  function fillPads(s) {
+    const pins = s.allowed_pins || [-1, 2, 4, 13, 14, 15, 16, 17];
+    const pads = (s.launch && s.launch.pads) || [];
+    $("pads-form").innerHTML = pads.map((p, i) =>
+      `<div class="pad-row" data-pad="${i}"><span class="pad-n">${String(i + 1).padStart(2, "0")}</span>` +
+      `<label>Name<input data-p="name" maxlength="24" value="${esc(p.name)}"></label>` +
+      `<label>Fire relay pin<select data-p="pin">` +
+      pins.map((g) => `<option value="${g}"${g === p.pin ? " selected" : ""}>${g < 0 ? "Not wired" : "GPIO " + g}</option>`).join("") +
+      `</select></label></div>`).join("");
   }
-  async function thrustPreview() {
-    const body = {};
-    ["propellant", "gamma", "throat_mm", "exit_mm", "ambient_bar", "efficiency", "propellant_g"].forEach((k) => (body[k] = tq(k).value));
-    let j;
-    try { j = await (await fetch("/api/thrust/preview", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })).json(); }
-    catch (e) { return; }
-    const box = $("thrust-preview");
-    if (!j.ok) { box.textContent = j.error; return; }
-    if (!j.info) { box.textContent = j.message || "Enter the throat diameter."; return; }
-    const i = j.info;
-    box.innerHTML = `Throat area <b>${i.throat_area_mm2} mm²</b> · expansion ratio <b>${i.expansion_ratio}</b> · exit Mach <b>${i.exit_mach}</b><br>` +
-      `At ${i.ref_bar} bar (your alarm pressure): Cf <b>${i.cf_at_ref}</b>, thrust ≈ <b>${Math.round(i.force_at_ref_n)} N</b> (${(i.force_at_ref_n / 9.80665).toFixed(1)} kgf)`;
+  function collectPads() {
+    return { pads: [...document.querySelectorAll("#pads-form .pad-row")].map((r) => ({
+      name: r.querySelector('[data-p="name"]').value.trim(),
+      pin: +r.querySelector('[data-p="pin"]').value,
+    })) };
   }
-  document.getElementById("tab-thrust").addEventListener("input", thrustUi);
-  document.getElementById("tab-thrust").addEventListener("change", thrustUi);
+  async function audienceUrls() {
+    try {
+      const j = await (await fetch("/api/state?events_after=999999999", { cache: "no-store" })).json();
+      const urls = j.audience_urls || [];
+      $("aud-urls").innerHTML = urls.length
+        ? "Audience screen address: " + urls.map((u) => `<b class="ip">${esc(u)}</b>`).join(" or ")
+        : "No network address found. Connect this PC to the network the audience screens use.";
+    } catch (e) { /* server restarting */ }
+  }
 
   load().then(() => showTab(location.hash.slice(1) || "check"));
 })();

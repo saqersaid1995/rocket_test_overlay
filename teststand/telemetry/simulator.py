@@ -35,6 +35,9 @@ class FakeNode:
         self.ota_images: list[bytes] = []
         self.extra_i2c: list[int] = []          # tests: pretend a sensor is plugged in
         self.pin_states: dict[int, str] = {}
+        self.fire_pins = [15, -1, -1, -1]       # like the firmware: set by IGN_PINS
+        self.fired_channels: list[int] = []
+        self.no_sensor = False                  # LCS: no pressure sensor -> no BATCH frames
         self._stop = threading.Event()
         self.sock: socket.socket | None = None
         self.lock = threading.Lock()
@@ -46,7 +49,8 @@ class FakeNode:
 
     def _status(self) -> None:
         self._send({"type": "IGN_STATUS", "state": self.state, "fire_count": self.fire_count,
-                    "ads_ready": True, "sd_ready": True})
+                    "ads_ready": not self.no_sensor, "sd_ready": True, "channels": 4,
+                    "pins": ",".join(str(p) for p in self.fire_pins)})
 
     def pressure(self, t: float) -> float:
         noise = random.gauss(0, 0.03)
@@ -80,8 +84,15 @@ class FakeNode:
                     self.state = "ARMED"
                 self.last_arm = time.time()
                 self._status()
+            elif kind == "IGN_PINS":
+                if self.state == "SAFE":
+                    self.fire_pins = [int(msg.get(f"pin{i}", -1)) for i in range(4)]
+                self._status()
             elif kind == "IGN_FIRE":
-                if self.state == "ARMED" and time.time() - self.last_arm < DEADMAN_S:
+                ch = int(msg.get("ch", 0))
+                if (self.state == "ARMED" and time.time() - self.last_arm < DEADMAN_S
+                        and 0 <= ch < 4 and self.fire_pins[ch] >= 0):
+                    self.fired_channels.append(ch)
                     self.state = "FIRING"
                     self.fire_count += 1
                     self.fire_end = time.time() + min(int(msg.get("pulse_ms", 1000)), 3000) / 1000
@@ -147,13 +158,15 @@ class FakeNode:
                 print("  dead-man: ARM keep-alive stopped → SAFE")
                 self._status()
             if self.state in ("FIRING", "TEST") and now >= self.fire_end:
-                self.state = "SAFE"
+                # like the firmware: stays ARMED after a launch while keep-alives continue
+                self.state = "ARMED" if self.state == "FIRING" and now - self.last_arm <= DEADMAN_S else "SAFE"
                 self._status()
             p = [self.pressure(now - (n - 1 - i) * period_us / 1e6) for i in range(n)]
-            self._send({"type": "BATCH", "sequence": seq, "first_sample_us": t_dev,
-                        "sample_period_us": period_us, "sample_count": n,
-                        "channels": {"pressure_mbar": [round(x * 1000) for x in p],
-                                     "voltage_uv": [round((x / 14.63 + 0.03) * 1e6) for x in p]}})
+            if not self.no_sensor:
+                self._send({"type": "BATCH", "sequence": seq, "first_sample_us": t_dev,
+                            "sample_period_us": period_us, "sample_count": n,
+                            "channels": {"pressure_mbar": [round(x * 1000) for x in p],
+                                         "voltage_uv": [round((x / 14.63 + 0.03) * 1e6) for x in p]}})
             if seq % 5 == 0:
                 self._status()   # the real firmware reports every 500 ms
             seq += 1

@@ -1,4 +1,4 @@
-/* Shared status for Hardware, Firmware and Settings: ignition state, recording,
+/* Shared status for Hardware, Firmware and Settings: launch state, recording,
    T-minus, a state bar with ABORT when not SAFE, and Esc = ABORT. */
 (() => {
   "use strict";
@@ -17,7 +17,7 @@
   status.mode = (ign) => ign.physical ? "Live relay" : "Simulation";
   status.announce = (st, ign) => {
     if (st === lastIgn) return;
-    const words = { SAFE: "Ignition safe", ARMED: "Ignition armed", COUNTDOWN: "Countdown started", FIRING: "Fire", TEST: "Relay test" };
+    const words = { SAFE: "Launch control safe", ARMED: "Launch control armed", COUNTDOWN: "Countdown started", FIRING: "Liftoff", TEST: "Relay test" };
     if (lastIgn !== null && $("sr-live")) $("sr-live").textContent = words[st] || st;
     lastIgn = st;
   };
@@ -32,7 +32,7 @@
   if (document.body.classList.contains("page-console")) return;   // console.js drives the console
 
   async function abort() {
-    try { await fetch("/api/ignition/abort", { method: "POST" }); } catch (e) { /* retried by next press */ }
+    try { await fetch("/api/launch/abort", { method: "POST" }); } catch (e) { /* retried by next press */ }
   }
 
   async function poll() {
@@ -46,8 +46,8 @@
 
   function render(s) {
     const ign = s.ignition, rec = s.recorder, st = ign.state;
-    status.pill($("pill-ign"), ign.physical ? "Ignition" : "Ignition (sim)", st, status.ignClass(st));
-    status.pill($("pill-rec"), "Recording", rec.active ? `${rec.elapsed_s}s` : "Off", rec.active ? "rec" : "");
+    status.pill($("pill-ign"), ign.physical ? "Launch" : "Launch (sim)", st, status.ignClass(st));
+    status.pill($("pill-rec"), "Rec", rec.active ? `${rec.elapsed_s}s` : "Off", rec.active ? "rec" : "");
     document.body.dataset.state = st;
     status.announce(st, ign);
     if (st === "COUNTDOWN" && ign.t_minus !== null) countdownEnd = performance.now() + ign.t_minus * 1000;
@@ -58,14 +58,14 @@
     $("sb-state").textContent = st;
     $("sb-detail").textContent = st === "ARMED" && ign.arm_remaining_s !== null
       ? `${status.mode(ign)}. Auto-disarm in ${ign.arm_remaining_s} s.` : status.mode(ign);
-    if (st === "FIRING") status.flash("FIRE", "fire"); else status.clearFx();
+    if (st === "FIRING") status.flash("LIFTOFF", "fire"); else status.clearFx();
   }
 
   function frame() {
     $("clock").textContent = new Date().toLocaleTimeString([], { hour12: false });
     const txt = countdownEnd !== null
       ? ((countdownEnd - performance.now()) / 1000 > 0 ? "T-" + ((countdownEnd - performance.now()) / 1000).toFixed(1) : "T+0")
-      : state && state.ignition.state === "FIRING" ? "FIRE" : "";
+      : state && state.ignition.state === "FIRING" ? "LIFTOFF" : "";
     $("tminus").textContent = txt;
     if (countdownEnd !== null) $("sb-detail").textContent = txt;
     requestAnimationFrame(frame);

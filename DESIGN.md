@@ -1,8 +1,8 @@
-# SFT STELLAR design system: launch broadcast
+# LCS STELLAR design system: launch broadcast
 
-The console is a live broadcast of our own test. The stand camera is the stage, telemetry sits over it, and a thin rail on the right holds the controls. There are no cards: areas are separated by hairline rules on a pure black ground.
+The console is a live broadcast of our own launch. The program picture (one to four cameras) is the stage, the countdown and rocket strip sit over it, and a thin rail on the right holds the controls. The audience screen (/live) is the same picture, full screen, without controls. There are no cards: areas are separated by hairline rules on a pure black ground.
 
-Source of truth: `teststand/web/static/console.css` (tokens in `:root`), `settings.css`, `firmware.css`.
+Source of truth: `teststand/web/static/console.css` (tokens in `:root`), `launch.css` (console stage, rail, audience screen), `settings.css`, `firmware.css`.
 
 ## Colour
 

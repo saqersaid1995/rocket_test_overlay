@@ -1,4 +1,4 @@
-"""Load the test-stand configuration (config.yaml) with safe defaults.
+"""Load the LCS STELLAR configuration (config.yaml) with safe defaults.
 
 Every section reads only its own block of the config, so a mistake in the
 camera block can never change how ignition or telemetry behaves.
@@ -11,48 +11,43 @@ from pathlib import Path
 import yaml
 
 DEFAULTS: dict = {
-    "web": {"host": "0.0.0.0", "port": 5050},
+    "web": {"host": "0.0.0.0", "port": 5060},   # other PCs on the network may open /live only
     "telemetry": {
         "listen_host": "0.0.0.0",
         "listen_port": 9100,          # ESP32 connects to this port (receiver_port on the ESP)
         "device_id": "PT-01",
         "pressure_channel": "pressure_mbar",
-        "pressure_scale": 0.001,      # mbar -> bar
-        "stale_after_s": 1.0,         # no data for this long = link LOST
+        "pressure_scale": 0.001,
+        "stale_after_s": 2.0,         # no frame from the ESP32 for this long = link LOST
         "esp_ip": "192.168.1.50",     # ESP32 Ethernet address (used by System check)
-        "history_s": 60,              # seconds kept in memory for the chart and pre-trigger
-    },
-    "pressure": {
-        "unit": "bar",
-        "max_expected_bar": 100,      # sensor range, used for the gauge
-        "alarm_bar": 80,              # over-pressure warning on screen
+        "history_s": 60,
     },
     "ignition": {
         "driver": "simulation",       # "simulation" or "esp32"
         "device_id": "PT-01",
         "countdown_s": 10,
         "pulse_ms": 1000,             # igniter on-time, firmware caps at 3000 ms
-        "hold_to_start_s": 1.5,       # operator must hold START this long
-        "arm_timeout_s": 120,         # armed but idle -> back to SAFE
+        "hold_to_start_s": 1.5,       # operator must hold LAUNCH this long
+        "arm_timeout_s": 300,         # armed but idle -> back to SAFE
         "keepalive_ms": 300,          # ARM keep-alive sent to the ESP
-        "require_telemetry": True,    # cannot ARM without live pressure data
+        "require_link": True,         # cannot ARM without the ESP32 connected
         "relay_test_ms": 300,         # relay test click length (max 1000)
+    },
+    "launch": {
+        "pads": [                     # pin = ESP32 GPIO of that rocket's fire relay, -1 = not wired
+            {"name": "Rocket 1", "pin": 15},
+            {"name": "Rocket 2", "pin": -1},
+            {"name": "Rocket 3", "pin": -1},
+            {"name": "Rocket 4", "pin": -1},
+        ],
+    },
+    "audience": {
+        "title": "STELLAR KINETICS — LAUNCH",   # shown on the audience screen
     },
     "recorder": {
         "directory": "data/sessions",
-        "pre_trigger_s": 10,          # pressure kept from before START RECORDING
         "auto_record": True,          # countdown start -> start recording
-        "auto_stop_after_fire_s": 30, # stop recording this long after the fire pulse
-    },
-    "thrust": {                       # thrust estimated from chamber pressure (no load cell)
-        "enabled": False,
-        "propellant": "KNSB",         # sets gamma; "custom" = use gamma below
-        "gamma": 1.04,                # ratio of specific heats, two-phase flow
-        "throat_mm": 0.0,
-        "exit_mm": 0.0,
-        "ambient_bar": 1.013,
-        "efficiency": 0.95,           # nozzle / real-world correction
-        "propellant_g": 0.0,          # for Isp (optional)
+        "auto_stop_after_fire_s": 30, # stop this long after the last launch
     },
     "firmware": {
         "fqbn": "esp32:esp32:esp32",  # board for arduino-cli (ESP32 Dev Module)
@@ -60,6 +55,8 @@ DEFAULTS: dict = {
     },
     "cameras": [],
 }
+
+ALLOWED_PINS = [-1, 2, 4, 13, 14, 15, 16, 17]     # same list as the ESP32 firmware
 
 
 def _merge(base: dict, override: dict) -> dict:
@@ -91,21 +88,20 @@ def validate(data: dict) -> dict:
     ign["relay_test_ms"] = max(50, min(int(ign.get("relay_test_ms", 300)), 1000))
     if ign["driver"] not in ("simulation", "esp32"):
         raise ValueError(f"ignition.driver must be 'simulation' or 'esp32', got {ign['driver']!r}")
-    th = cfg["thrust"]
-    from .thrust import PROPELLANTS
-    if th.get("propellant") in PROPELLANTS:
-        th["gamma"] = PROPELLANTS[th["propellant"]]
-    th["gamma"] = float(th["gamma"])
-    th["efficiency"] = float(th["efficiency"])
-    if th.get("enabled"):
-        if float(th.get("throat_mm") or 0) <= 0:
-            raise ValueError("Thrust: enter the nozzle throat diameter")
-        if float(th.get("exit_mm") or 0) < float(th["throat_mm"]):
-            raise ValueError("Thrust: the exit diameter must be at least the throat diameter")
-        if not 1.0 < th["gamma"] < 1.7:
-            raise ValueError("Thrust: gamma must be between 1.0 and 1.7")
-        if not 0.5 <= th["efficiency"] <= 1.0:
-            raise ValueError("Thrust: nozzle efficiency must be between 0.5 and 1.0")
+    pads = (data or {}).get("launch", {}).get("pads") or DEFAULTS["launch"]["pads"]
+    if not 1 <= len(pads) <= 4:
+        raise ValueError("Launch: 1 to 4 rockets")
+    clean, used = [], set()
+    for i, pad in enumerate(pads):
+        name = str(pad.get("name") or f"Rocket {i + 1}").strip()[:24] or f"Rocket {i + 1}"
+        pin = int(pad.get("pin", -1) if pad.get("pin") not in (None, "") else -1)
+        if pin not in ALLOWED_PINS:
+            raise ValueError(f"Launch: GPIO {pin} cannot be a fire pin (use {', '.join(map(str, ALLOWED_PINS[1:]))})")
+        if pin >= 0 and pin in used:
+            raise ValueError(f"Launch: GPIO {pin} is used by two rockets")
+        used.add(pin)
+        clean.append({"name": name, "pin": pin})
+    cfg["launch"]["pads"] = clean
     port = int(cfg["telemetry"]["listen_port"])
     if not 0 <= port <= 65535:   # 0 = any free port (tests)
         raise ValueError("telemetry.listen_port must be 1-65535")
@@ -137,7 +133,7 @@ def save_user_config(path: str | Path, data: dict) -> None:
     path = Path(path)
     if path.exists():
         path.with_suffix(path.suffix + ".bak").write_bytes(path.read_bytes())
-    text = ("# SFT STELLAR settings — edited from the Settings page.\n"
+    text = ("# LCS STELLAR settings — edited from the Settings page.\n"
             "# See config.example.yaml for every option with comments.\n\n"
             + yaml.safe_dump(data, sort_keys=False, allow_unicode=True, default_flow_style=False))
     tmp = path.with_suffix(path.suffix + ".tmp")

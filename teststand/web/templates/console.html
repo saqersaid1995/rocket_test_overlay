@@ -1,122 +1,97 @@
 {% import "_ui.html" as ui %}
-{% macro gauge(id, label) -%}
-<svg class="arc" viewBox="0 0 200 200" aria-hidden="true">
-  <circle class="arc-track" cx="100" cy="100" r="88"/>
-  <circle class="arc-fill" id="{{ id }}-arc" cx="100" cy="100" r="88"/>
-  <circle class="arc-alarm" id="{{ id }}-alarm" cx="100" cy="100" r="88"/>
-</svg>
+{% macro layout_icon(mode) -%}
+<svg viewBox="0 0 24 16" width="24" height="16" aria-hidden="true" class="lay-ico">
+{%- if mode == "single" %}<rect x="1" y="1" width="22" height="14"/>
+{%- elif mode == "split" %}<rect x="1" y="1" width="10.5" height="14"/><rect x="12.5" y="1" width="10.5" height="14"/>
+{%- elif mode == "main3" %}<rect x="1" y="1" width="14" height="14"/><rect x="16" y="1" width="7" height="6.5"/><rect x="16" y="8.5" width="7" height="6.5"/>
+{%- elif mode == "grid" %}<rect x="1" y="1" width="10.5" height="6.5"/><rect x="12.5" y="1" width="10.5" height="6.5"/><rect x="1" y="8.5" width="10.5" height="6.5"/><rect x="12.5" y="8.5" width="10.5" height="6.5"/>
+{%- else %}<rect x="1" y="1" width="22" height="9"/><rect x="1" y="11" width="6.7" height="4"/><rect x="8.65" y="11" width="6.7" height="4"/><rect x="16.3" y="11" width="6.7" height="4"/>
+{%- endif %}</svg>
 {%- endmacro %}
 <!doctype html>
 <html lang="en">
 <head>
-{{ ui.head("SFT STELLAR") }}
+{{ ui.head("LCS STELLAR") }}
+<link rel="stylesheet" href="{{ url_for('static', filename='launch.css') }}">
 </head>
 <body class="page-console" data-state="SAFE">
 {% call ui.topbar("console", version) %}
   <div class="systems" aria-label="Systems">
     <button class="chip" id="chip-net">ESP32</button>
-    <button class="chip" id="chip-sensor">Sensor</button>
-    <button class="chip" id="chip-ign">Relay</button>
+    <button class="chip" id="chip-ign">Relays</button>
     <span id="chip-cams"></span>
     <a class="chip" id="chip-hw" href="/hardware" hidden>Hardware</a>
     <button class="textbtn" id="btn-check">Check</button>
   </div>
   <div class="sysmenu">
     <button class="textbtn" id="btn-update" title="Check GitHub for a new version">Update</button>
-    <button class="textbtn icon" id="btn-power" title="Close SFT STELLAR" aria-label="Close SFT STELLAR">
+    <button class="textbtn icon" id="btn-power" title="Close LCS STELLAR" aria-label="Close LCS STELLAR">
       <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M12 3v8M6.6 6.6a8 8 0 1 0 10.8 0" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
     </button>
   </div>
 {% endcall %}
 
-<div id="offline" class="offline" hidden>Console lost connection to the server. Ignition aborts by itself after 3 s.</div>
+<div id="offline" class="offline" hidden>Console lost connection to the server. Launch control aborts by itself after 3 s.</div>
 
-{% set shown = cameras|rejectattr("status", "equalto", "DISABLED")|list %}
 <main class="broadcast">
-  <!-- STAGE: live picture or pressure trace, telemetry over it -->
-  <section class="stage" id="stage" data-view="{{ 'camera' if shown else 'pressure' }}">
-    <div class="stage-cams cameras" id="cameras-panel" style="--n: {{ [shown|length, 1]|max }}">
-      {% for cam in shown %}
-      <figure class="cam" id="cam-{{ cam.id }}">
-        <video muted autoplay playsinline disablepictureinpicture aria-label="{{ cam.name }} live picture" data-id="{{ cam.id }}"></video>
-        <img alt="{{ cam.name }} live picture" data-src="/camera/{{ cam.id }}.mjpg" hidden>
-        <figcaption><span class="cam-status">–</span><b>{{ cam.name }}</b></figcaption>
-        <div class="cam-off"><b>{{ cam.name }}: no picture</b><span class="cam-err"></span><a href="/settings#cameras">Camera settings</a></div>
-      </figure>
-      {% else %}
-      <div class="empty">No camera turned on. <a href="/settings#cameras">Add a camera</a></div>
-      {% endfor %}
-    </div>
-    <div class="stage-chart"><canvas id="chart" aria-label="Chamber pressure over time" role="img"></canvas></div>
+  <!-- STAGE: the program picture (same as every audience screen) -->
+  <section class="stage" id="stage">
+    <div class="program" id="program" data-mode="single"></div>
+    <div class="empty" id="no-cams" hidden>No camera turned on. <a href="/settings#cameras">Add a camera</a></div>
 
     <div class="stage-top">
-      <div class="seggroup" role="group" aria-label="Stage view">
-        <button class="seg view" data-view="camera">Camera</button><button class="seg view" data-view="pressure">Pressure</button>
+      <span class="on-air" title="What the audience screens show"><span class="dot"></span>Program</span>
+      <div class="seggroup" role="group" aria-label="Screen layout">
+        {% for m, label in [("single","One camera"),("split","Two side by side"),("main3","One big, two small"),("grid","Four, 2 × 2"),("main4","One big, three below")] %}
+        <button class="seg lay" data-mode="{{ m }}" title="{{ label }}" aria-label="{{ label }}">{{ layout_icon(m) }}</button>
+        {% endfor %}
       </div>
+      <button class="seg edit-slots" id="btn-slots" aria-pressed="false" title="Choose which camera goes in each place">Cameras</button>
       <span class="stage-note" id="cams-note"></span>
       <span class="grow"></span>
-      <div class="seggroup chart-tools" id="metric-seg" role="group" aria-label="Chart value" hidden>
-        <button class="seg metric on" data-metric="bar">Bar</button><button class="seg metric" data-metric="n">Thrust N</button>
-      </div>
-      <div class="seggroup chart-tools" role="group" aria-label="Chart window">
-        <button class="seg win" data-win="10">10 s</button><button class="seg win on" data-win="30">30 s</button><button class="seg win" data-win="60">60 s</button>
-      </div>
+      <span class="rec-flag" id="rec-flag" hidden><span class="dot"></span>REC <b id="rec-time">0:00</b></span>
     </div>
 
     <div class="lower">
-      <div class="gauge readout">
-        {{ gauge("g-now", "Chamber") }}
-        <div class="gv"><b id="p-now">–</b><span>Chamber · bar</span></div>
-        <div class="g-sub"><span id="p-peak-mini" hidden>Peak <b id="p-peak2">–</b></span><span>PSI <b id="p-psi">–</b></span><span>Zero <b id="p-tare">–</b></span></div>
-      </div>
-      <div class="center">
-        <div class="t-label" id="t-label">Countdown</div>
-        <div class="countdown" id="countdown">T−00:10</div>
-        <ol class="timeline" id="timeline" aria-label="Test sequence">
-          <li data-phase="ready">Ready</li><li data-phase="armed">Armed</li><li data-phase="countdown">Countdown</li>
-          <li data-phase="ignition">Ignition</li><li data-phase="safed">Safed</li>
-        </ol>
-      </div>
-      <div class="gauge peak">
-        {{ gauge("g-peak", "Peak") }}
-        <div class="gv"><b id="p-peak">–</b><span id="g2-label">Peak · bar</span></div>
-        <div class="g-sub"><span id="g2-sub-thrust" hidden>Peak <b id="t-peak">–</b> N</span><span id="p-alarm-tag">Alarm <b id="p-alarm-val">–</b> bar</span></div>
-      </div>
+      <div class="t-label" id="t-label">Ready</div>
+      <div class="countdown" id="countdown">T−00:10</div>
+      <ol class="padstrip" id="padstrip" aria-label="Rockets"></ol>
     </div>
+
     <div class="stage-foot">
-      <button class="textbtn" id="btn-zero" title="Use the current reading as zero">Zero</button>
-      <button class="textbtn" id="btn-peak">Reset peak</button>
-      <button class="textbtn" id="btn-clearzero" title="Remove the zero offset">Clear zero</button>
+      <span id="audience" class="audience"></span>
       <span class="grow"></span>
-      <span id="p-meta"></span><span id="link-detail"></span>
+      <span id="link-detail"></span>
     </div>
   </section>
 
-  <!-- RAIL: ignition, recording, log -->
+  <!-- RAIL: launch control, recording, log -->
   <aside class="rail">
     <section class="ignition">
-      <div class="r-h"><span>Ignition</span><span class="mode-tag" id="ign-mode">Simulation</span></div>
+      <div class="r-h"><span>Launch control</span><span class="mode-tag" id="ign-mode">Simulation</span></div>
       <div class="ign-state" id="ign-state">SAFE</div>
       <dl class="kv">
         <div><dt>Countdown</dt><dd id="kv-cd">–</dd></div>
-        <div><dt>Hold to start</dt><dd id="kv-hold">–</dd></div>
+        <div><dt>Hold to launch</dt><dd id="kv-hold">–</dd></div>
         <div><dt>Igniter pulse</dt><dd id="kv-pulse">–</dd></div>
-        <div><dt>Sensor signal</dt><dd id="kv-sig">–</dd></div>
       </dl>
       <p class="ign-hw" id="ign-hw"></p>
-      <div class="ign-buttons">
-        <button class="arm" id="btn-arm">ARM</button>
-        <button class="start" id="btn-start"><span class="hold" id="hold-fill"></span><span class="lbl" id="start-lbl">Hold to start</span></button>
-      </div>
+      <button class="arm-btn" id="btn-arm">ARM</button>
+    </section>
+
+    <section class="pads-wrap">
+      <div class="r-h"><span>Rockets</span><span id="pins-state"></span></div>
+      <ol class="pads" id="pads"></ol>
       <button class="abort" id="btn-abort" title="Esc always aborts. Space aborts when no button is selected.">ABORT<small>Esc</small></button>
       <p class="ign-note" id="ign-note"></p>
       <details class="bench">
-        <summary>Bench test (relays)</summary>
+        <summary>Bench (relays, pins)</summary>
+        <div class="relaytest" id="relaytest"></div>
         <div class="relaytest">
-          <button class="small" id="btn-relay-arm">Click ARM relay</button>
-          <button class="small" id="btn-relay-fire">Click FIRE relay</button>
-          <span id="relay-note">Only when SAFE.</span>
+          <button class="small" id="btn-sync">Send pins to ESP32</button>
+          <button class="small ghost" id="btn-reset">Reset board</button>
         </div>
+        <p class="small muted" id="relay-note">Relay tests only when SAFE. Use an LED, not an igniter.</p>
       </details>
     </section>
 
@@ -124,20 +99,8 @@
       <div class="r-h"><span>Recording</span><span id="rec-session"></span></div>
       <div class="rec-row"><span class="rec-dot" aria-hidden="true"></span><span id="rec-detail">Starts by itself at countdown.</span><span class="grow"></span><button class="small" id="btn-rec">Start</button></div>
       <div class="result" id="result" hidden>
-        <div class="result-h"><span class="result-tag" id="r-tag">Fired</span><span id="r-session"></span><span class="grow"></span><button class="textbtn" id="r-open">Open folder</button></div>
-        <dl class="result-stats">
-          <div><dt>Peak</dt><dd><b id="r-peak">–</b> bar</dd></div>
-          <div><dt>Burn</dt><dd><b id="r-burn">–</b></dd></div>
-          <div><dt>To peak</dt><dd><b id="r-ttp">–</b></dd></div>
-          <div><dt>Readings</dt><dd><b id="r-samples">–</b></dd></div>
-        </dl>
-        <dl class="result-stats thrust" id="r-thrust" hidden>
-          <div><dt>Peak thrust</dt><dd><b id="r-fpk">–</b> N</dd></div>
-          <div><dt>Impulse</dt><dd><b id="r-imp">–</b> N·s</dd></div>
-          <div><dt>Class</dt><dd><b id="r-class">–</b></dd></div>
-          <div><dt>Isp</dt><dd><b id="r-isp">–</b></dd></div>
-        </dl>
-        <p class="r-files" id="r-files"></p>
+        <div class="result-h"><span class="result-tag" id="r-tag">Saved</span><span id="r-session"></span><span class="grow"></span><button class="textbtn" id="r-open">Open folder</button></div>
+        <ul class="r-launches" id="r-launches"></ul>
       </div>
     </section>
 
@@ -151,12 +114,12 @@
 
 <div class="modal" id="arm-modal" hidden>
   <div class="box warn" role="dialog" aria-modal="true" aria-labelledby="arm-title">
-    <div class="arm-h"><h2 id="arm-title">Arm ignition</h2><span class="mode-tag" id="arm-mode">Simulation</span></div>
+    <div class="arm-h"><h2 id="arm-title">Arm launch control</h2><span class="mode-tag" id="arm-mode">Simulation</span></div>
     <ul class="facts" id="arm-facts"></ul>
     <p class="m-sub">Confirm each item.</p>
-    <label class="tick"><input type="checkbox" class="chk"> Range is clear of all personnel</label>
-    <label class="tick"><input type="checkbox" class="chk"> Igniter connected and stand is ready</label>
-    <label class="tick"><input type="checkbox" class="chk"> Cameras and pressure checked</label>
+    <label class="tick"><input type="checkbox" class="chk"> Launch area is clear of all personnel</label>
+    <label class="tick"><input type="checkbox" class="chk"> Rockets on the pads and igniters connected</label>
+    <label class="tick"><input type="checkbox" class="chk"> Cameras checked and audience screen ready</label>
     <div class="row end"><button id="arm-cancel">Cancel</button><button class="arm" id="arm-confirm" disabled>ARM</button></div>
   </div>
 </div>
@@ -178,9 +141,10 @@
   </div>
 </div>
 
-<script>window.TS = {{ {"hold_s": cfg.ignition.hold_to_start_s, "alarm": cfg.pressure.alarm_bar, "max": cfg.pressure.max_expected_bar, "countdown_s": cfg.ignition.countdown_s} | tojson }};</script>
+<script>window.TS = {{ {"hold_s": cfg.ignition.hold_to_start_s, "countdown_s": cfg.ignition.countdown_s} | tojson }};</script>
 {{ ui.shell_script() }}
 <script src="{{ url_for('static', filename='camplayer.js') }}"></script>
+<script src="{{ url_for('static', filename='program.js') }}"></script>
 <script src="{{ url_for('static', filename='console.js') }}"></script>
 </body>
 </html>

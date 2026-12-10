@@ -2,7 +2,7 @@
 <!doctype html>
 <html lang="en">
 <head>
-{{ ui.head("SFT STELLAR · Settings") }}
+{{ ui.head("LCS STELLAR · Settings") }}
 <link rel="stylesheet" href="{{ url_for('static', filename='settings.css') }}">
 </head>
 <body class="settings-page">
@@ -13,9 +13,8 @@
     <a href="#check" data-tab="check">System check</a>
     <a href="#cameras" data-tab="cameras">Cameras</a>
     <a href="#esp32" data-tab="esp32">ESP32 and network</a>
-    <a href="#ignition" data-tab="ignition">Ignition</a>
-    <a href="#pressure" data-tab="pressure">Pressure</a>
-    <a href="#thrust" data-tab="thrust">Thrust</a>
+    <a href="#launch" data-tab="launch">Launch</a>
+    <a href="#audience" data-tab="audience">Audience screen</a>
     <a href="#recording" data-tab="recording">Recording</a>
   </aside>
 
@@ -24,7 +23,7 @@
     <section class="tab" id="tab-check">
       <div class="tab-h"><h1>System check</h1>
         <div class="row"><button id="fw-fix" hidden>Fix firewall</button><button id="check-run" class="primary">Run check</button></div></div>
-      <p class="lead">Checks the PC network, the receiver port, Windows firewall, the ESP32, the pressure sensor, the ignition module, cameras and disk space, and tells you what to fix.</p>
+      <p class="lead">Checks the PC network, the receiver port, Windows firewall, the ESP32, the launch relays, cameras and disk space, and tells you what to fix.</p>
       <ol class="checks" id="checks"></ol>
     </section>
 
@@ -49,61 +48,39 @@
       <div class="note" id="esp-help"></div>
     </section>
 
-    <!-- IGNITION -->
-    <section class="tab" id="tab-ignition" hidden>
-      <div class="tab-h"><h1>Ignition</h1></div>
+    <!-- LAUNCH -->
+    <section class="tab" id="tab-launch" hidden>
+      <div class="tab-h"><h1>Launch</h1></div>
+      <h2 class="sub-h">Rockets</h2>
+      <p class="lead">Each rocket has its own fire relay on the ESP32. Choose the GPIO its relay is wired to.
+        A rocket without a pin cannot be launched. The pins are sent to the ESP32 when it connects.</p>
+      <div class="pads-form" id="pads-form"></div>
+      <h2 class="sub-h">Sequence</h2>
       <div class="form">
         <label>Output
           <select name="ignition.driver">
             <option value="simulation">Simulation (no relay switches)</option>
-            <option value="esp32">Live relay (ESP32)</option>
+            <option value="esp32">Live relays (ESP32)</option>
           </select></label>
         <label>Countdown (s)<input name="ignition.countdown_s" type="number" min="3" max="60"></label>
         <label>Igniter pulse (ms)<input name="ignition.pulse_ms" type="number" min="100" max="3000" step="50"></label>
-        <label>Hold START for (s)<input name="ignition.hold_to_start_s" type="number" min="0.5" max="5" step="0.1"></label>
+        <label>Hold LAUNCH for (s)<input name="ignition.hold_to_start_s" type="number" min="0.5" max="5" step="0.1"></label>
         <label>Auto-disarm after (s)<input name="ignition.arm_timeout_s" type="number" min="10" max="900"></label>
         <label>Relay test click (ms)<input name="ignition.relay_test_ms" type="number" min="50" max="1000" step="50"></label>
       </div>
-      <div class="note warn">Use <b>Live relay</b> only after a bench test with a lamp or LED in place of the igniter.</div>
+      <div class="note warn">Use <b>Live relays</b> only after a bench test with a lamp or LED in place of each igniter.</div>
     </section>
 
-    <!-- PRESSURE -->
-    <section class="tab" id="tab-pressure" hidden>
-      <div class="tab-h"><h1>Pressure</h1></div>
+    <!-- AUDIENCE -->
+    <section class="tab" id="tab-audience" hidden>
+      <div class="tab-h"><h1>Audience screen</h1></div>
+      <p class="lead">Any screen on the same network can show the launch: open the address below in its browser.
+        It shows the cameras in the layout you choose on the console, the countdown and each rocket's status. It has no controls.</p>
+      <div class="note" id="aud-urls">Finding this PC's addresses…</div>
       <div class="form">
-        <label>Sensor range (bar)<input name="pressure.max_expected_bar" type="number" min="1" step="1"></label>
-        <label>Alarm above (bar)<input name="pressure.alarm_bar" type="number" min="1" step="1"></label>
+        <label class="full">Title on the audience screen<input name="audience.title" maxlength="80" placeholder="STELLAR KINETICS — LAUNCH"></label>
       </div>
-      <p class="muted small">Sensor calibration (zero voltage, slope) is set on the ESP32's own page: join the Wi-Fi “PressureMonitor”, then open http://192.168.4.1.</p>
-    </section>
-
-    <!-- THRUST -->
-    <section class="tab" id="tab-thrust" hidden>
-      <div class="tab-h"><h1>Thrust</h1></div>
-      <p class="lead">No load cell? SFT STELLAR can estimate thrust from chamber pressure and the nozzle size:
-        thrust = efficiency × Cf × chamber pressure × throat area.</p>
-      <div class="form">
-        <label class="check full"><input name="thrust.enabled" type="checkbox"> Show estimated thrust (no thrust sensor connected)</label>
-      </div>
-      <div class="form" id="thrust-fields">
-        <label>Propellant
-          <select name="thrust.propellant">
-            <option value="KNSB">KNSB (sorbitol), gamma 1.04</option>
-            <option value="KNDX">KNDX (dextrose), gamma 1.04</option>
-            <option value="KNSU">KNSU (sucrose), gamma 1.044</option>
-            <option value="APCP">APCP (composite), gamma 1.20</option>
-            <option value="custom">Other: enter gamma</option>
-          </select></label>
-        <label>Gamma <span style="text-transform:none">(γ)</span>, ratio of specific heats<input name="thrust.gamma" type="number" min="1.01" max="1.69" step="0.001"></label>
-        <label>Throat diameter (mm)<input name="thrust.throat_mm" type="number" min="0" step="0.01"></label>
-        <label>Exit diameter (mm)<input name="thrust.exit_mm" type="number" min="0" step="0.01"></label>
-        <label>Air pressure at the stand (bar)<input name="thrust.ambient_bar" type="number" min="0.5" max="1.1" step="0.001"></label>
-        <label>Nozzle efficiency<input name="thrust.efficiency" type="number" min="0.5" max="1" step="0.01"></label>
-        <label>Propellant mass (g), for Isp<input name="thrust.propellant_g" type="number" min="0" step="1"></label>
-      </div>
-      <div class="note" id="thrust-preview">Enter the throat and exit diameters to see the numbers.</div>
-      <p class="muted small">γ values for sugar propellants are the two-phase values from R. Nakka (nakka-rocketry.net). Efficiency 0.90–0.95 covers real nozzle losses.
-        This is an estimate, not a measurement: expect about ±5–10% when the dimensions are right.</p>
+      <p class="muted small">Other PCs need Windows to let them in: run the System check and press <b>Fix firewall</b> once.</p>
     </section>
 
     <!-- RECORDING -->
@@ -111,9 +88,8 @@
       <div class="tab-h"><h1>Recording</h1></div>
       <div class="form">
         <label>Save folder<input name="recorder.directory"></label>
-        <label>Keep pressure from before start (s)<input name="recorder.pre_trigger_s" type="number" min="0" max="60"></label>
         <label class="check"><input name="recorder.auto_record" type="checkbox"> Start recording automatically at countdown</label>
-        <label>Stop recording after fire (s)<input name="recorder.auto_stop_after_fire_s" type="number" min="5" max="600"></label>
+        <label>Stop recording after the last launch (s)<input name="recorder.auto_stop_after_fire_s" type="number" min="5" max="600"></label>
       </div>
     </section>
 
@@ -160,14 +136,14 @@
         <label class="full">Recording URL<input data-f="record_url" placeholder="rtsp://user:pass@192.168.1.60:554/stream1"></label>
       </div>
       <div class="form">
-        <label>Display resolution
+        <label>Backup picture size (only if a browser cannot play the camera video)
           <select data-f="preview_width">
             <option value="0">Full (camera resolution)</option>
             <option value="1920">1920 wide</option>
             <option value="1280">1280 wide</option>
             <option value="640">640 wide</option>
           </select></label>
-        <label>Display FPS<input data-f="preview_fps" type="number" min="1" max="30" placeholder="10"></label>
+        <label>Backup picture FPS<input data-f="preview_fps" type="number" min="1" max="30" placeholder="10"></label>
       </div>
       <div class="device" hidden></div>
       <div class="cam-test">

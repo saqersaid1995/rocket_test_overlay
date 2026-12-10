@@ -6,7 +6,7 @@ import zlib
 import pytest
 
 from teststand.config import DEFAULTS, load_config
-from teststand.ignition.controller import COUNTDOWN, FIRING, SAFE, IgnitionController, IgnitionError
+from teststand.ignition.controller import ARMED, COUNTDOWN, FIRING, SAFE, IgnitionController, IgnitionError
 from teststand.ignition.drivers import Esp32Driver, SimulationDriver
 from teststand.recorder.session import Recorder
 from teststand.telemetry.protocol import ProtocolError, decode, encode
@@ -59,9 +59,20 @@ def test_esp32_status_frame_format_is_accepted():
     assert msg["state"] == "ARMED" and msg["fire_count"] == 2
 
 
-# ---------------- ignition state machine ----------------
-def test_arm_blocked_without_telemetry():
-    ctl = IgnitionController(ign_cfg(), SimulationDriver(), link_ok=lambda: False)
+# ---------------- launch state machine ----------------
+PADS = [{"name": "R1", "pin": 15}, {"name": "R2", "pin": 4}, {"name": "R3", "pin": -1}, {"name": "R4", "pin": -1}]
+
+
+def ctl_for(driver=None, link=lambda: True, pads=PADS, **kw):
+    return IgnitionController(ign_cfg(**kw), pads, driver or SimulationDriver(), link_ok=link)
+
+
+class LiveSim(SimulationDriver):
+    physical = True
+
+
+def test_arm_blocked_without_esp32_link():
+    ctl = ctl_for(LiveSim(), link=lambda: False)
     ctl.start()
     with pytest.raises(IgnitionError):
         ctl.arm()
@@ -69,29 +80,61 @@ def test_arm_blocked_without_telemetry():
     ctl.stop()
 
 
-def test_full_sequence_fires_once_and_returns_safe():
+def test_four_launches_stay_armed_between_them():
     fired = []
-    ctl = IgnitionController(ign_cfg(), SimulationDriver(), link_ok=lambda: True)
-    ctl.on("fire", fired.append)
+    ctl = ctl_for()
+    ctl.on("fire", lambda pad, t: fired.append(pad))
     ctl.start()
     with pytest.raises(IgnitionError):
-        ctl.start_countdown()  # not armed
+        ctl.start_countdown(0)  # not armed
     ctl.arm()
-    ctl.start_countdown()
-    assert ctl.state == COUNTDOWN
-    assert wait_for(lambda: ctl.state == FIRING, 2)
-    assert wait_for(lambda: ctl.state == SAFE, 2)
-    assert len(fired) == 1
+    for pad in (0, 1, 2, 3):        # simulation: every pad works
+        ctl.start_countdown(pad)
+        assert ctl.state == COUNTDOWN and ctl.pad == pad
+        assert wait_for(lambda: ctl.state == FIRING, 2)
+        assert wait_for(lambda: ctl.state == ARMED, 2)   # ready for the next rocket
+    assert fired == [0, 1, 2, 3]
+    snap = ctl.snapshot()
+    assert [p["status"] for p in snap["pads"]] == ["LAUNCHED"] * 4
+    with pytest.raises(IgnitionError):
+        ctl.start_countdown(9)
+    ctl.abort()
+    ctl.reset_launches()
+    assert all(p["status"] == "READY" for p in ctl.snapshot()["pads"])
+    ctl.stop()
+
+
+def test_pad_without_pin_cannot_launch_on_live_relays():
+    class Live(SimulationDriver):
+        physical = True
+    ctl = ctl_for(Live())
+    ctl.start()
+    ctl.arm()
+    with pytest.raises(IgnitionError):
+        ctl.start_countdown(2)          # R3 has no pin
+    assert ctl.snapshot()["pads"][2]["status"] == "NO PIN"
+    ctl.start_countdown(1)
+    ctl.abort()
+    ctl.stop()
+
+
+def test_cannot_arm_when_no_rocket_has_a_pin():
+    class Live(SimulationDriver):
+        physical = True
+    ctl = ctl_for(Live(), pads=[{"name": "R1", "pin": -1}])
+    ctl.start()
+    with pytest.raises(IgnitionError):
+        ctl.arm()
     ctl.stop()
 
 
 def test_abort_during_countdown_never_fires():
     fired = []
-    ctl = IgnitionController(ign_cfg(countdown_s=0.5), SimulationDriver(), link_ok=lambda: True)
-    ctl.on("fire", fired.append)
+    ctl = ctl_for(countdown_s=0.5)
+    ctl.on("fire", lambda *a: fired.append(a))
     ctl.start()
     ctl.arm()
-    ctl.start_countdown()
+    ctl.start_countdown(0)
     ctl.abort()
     time.sleep(0.8)
     assert ctl.state == SAFE and not fired
@@ -101,21 +144,21 @@ def test_abort_during_countdown_never_fires():
 def test_link_loss_aborts_countdown():
     link = {"ok": True}
     fired = []
-    ctl = IgnitionController(ign_cfg(countdown_s=1), SimulationDriver(), link_ok=lambda: link["ok"])
-    ctl.on("fire", fired.append)
+    ctl = ctl_for(LiveSim(), link=lambda: link["ok"], countdown_s=1)
+    ctl.on("fire", lambda *a: fired.append(a))
     ctl.start()
     ctl.arm()
-    ctl.start_countdown()
+    ctl.start_countdown(0)
     link["ok"] = False
     assert wait_for(lambda: ctl.state == SAFE, 1)
-    assert "telemetry" in ctl.last_abort_reason
+    assert "link" in ctl.last_abort_reason
     time.sleep(1.2)
     assert not fired
     ctl.stop()
 
 
 def test_arm_timeout():
-    ctl = IgnitionController(ign_cfg(arm_timeout_s=0.3), SimulationDriver(), link_ok=lambda: True)
+    ctl = ctl_for(arm_timeout_s=0.3)
     ctl.start()
     ctl.arm()
     assert wait_for(lambda: ctl.state == SAFE, 2)
@@ -133,24 +176,28 @@ def hub():
     h.stop()
 
 
-def test_telemetry_and_esp32_fire_path(hub):
-    node = FakeNode("127.0.0.1", hub.port, burn_s=0.5, peak_bar=40)
+def test_esp32_pins_and_launch_on_the_right_channel(hub):
+    node = FakeNode("127.0.0.1", hub.port)
+    node.no_sensor = True                       # LCS: no pressure sensor fitted
     threading.Thread(target=node.run, daemon=True).start()
-    assert wait_for(hub.link_ok, 5)
-    assert wait_for(lambda: hub.snapshot()["samples"] >= 100, 3)
-    snap = hub.snapshot()
-    assert snap["link"] == "LIVE" and snap["rate_hz"] == 200.0
+    assert wait_for(hub.link_ok, 5)             # status frames alone keep the link up
+    assert hub.snapshot()["link"] == "LIVE" and hub.snapshot()["samples"] == 0
 
     driver = Esp32Driver(hub, "PT-01")
-    ctl = IgnitionController(ign_cfg(countdown_s=0.5), driver, link_ok=hub.link_ok)
+    ctl = IgnitionController(ign_cfg(countdown_s=0.4), PADS, driver, link_ok=hub.link_ok)
     ctl.start()
+    assert ctl.sync_pins()
+    assert wait_for(lambda: node.fire_pins == [15, 4, -1, -1], 2)
+    assert wait_for(lambda: ctl.snapshot()["pins_synced"], 3)
     ctl.arm()
-    assert wait_for(lambda: node.state == "ARMED", 2)
     assert wait_for(lambda: driver.hardware_state()["state"] == "ARMED", 2)
-    ctl.start_countdown()
-    assert wait_for(lambda: node.fire_count == 1, 3)
-    assert wait_for(lambda: hub.peak_bar > 30, 3), hub.peak_bar
-    assert wait_for(lambda: ctl.state == SAFE and node.state == "SAFE", 3)
+    ctl.start_countdown(1)
+    assert wait_for(lambda: node.fired_channels == [1], 3)
+    assert wait_for(lambda: ctl.state == ARMED and node.state == "ARMED", 3)   # next rocket can go
+    ctl.start_countdown(0)
+    assert wait_for(lambda: node.fired_channels == [1, 0], 3)
+    ctl.abort()
+    assert wait_for(lambda: node.state == "SAFE", 2)
     ctl.stop()
     node.stop()
 
@@ -183,21 +230,18 @@ class NoCams:
     def snapshot(self): return []
 
 
-def test_recorder_writes_pressure_and_summary(hub, tmp_path):
-    node = FakeNode("127.0.0.1", hub.port)
-    threading.Thread(target=node.run, daemon=True).start()
-    assert wait_for(hub.link_ok, 5)
-    time.sleep(0.5)
-    rec = Recorder(dict(DEFAULTS["recorder"], directory=str(tmp_path)), hub, NoCams())
-    session = rec.start("test")
-    time.sleep(0.6)
+def test_recorder_saves_launches_and_events(tmp_path):
+    rec = Recorder(dict(DEFAULTS["recorder"], directory=str(tmp_path), auto_stop_after_fire_s=60), NoCams(),
+                   lambda i: f"Rocket {i + 1}")
+    rec.on_countdown(0, time.time() + 1)
+    assert rec.active
+    rec.on_fire(0, time.time())
+    rec.on_fire(2, time.time())
     summary = rec.stop("test")
-    rows = (session / "pressure.csv").read_text().splitlines()
-    assert rows[0].startswith("local_time")
-    assert len(rows) > 150  # pre-trigger + live samples
-    assert json.loads((session / "summary.json").read_text())["samples"] == summary["samples"]
+    assert [x["rocket"] for x in summary["launches"]] == ["Rocket 1", "Rocket 3"]
+    session = tmp_path / summary["session"]
+    assert json.loads((session / "summary.json").read_text())["launches"][1]["pad"] == 3
     assert "Recording started" in (session / "events.log").read_text()
-    node.stop()
 
 
 # ---------------- web ----------------
@@ -207,16 +251,52 @@ def test_web_api(tmp_path):
     cfg = load_config(None)
     cfg["telemetry"].update(listen_host="127.0.0.1", listen_port=0)
     cfg["recorder"]["directory"] = str(tmp_path)
+    cfg["ignition"]["driver"] = "esp32"
     system = System(cfg)
     system.start()
     client = create_app(system).test_client()
     assert client.get("/").status_code == 200
+    assert client.get("/live").status_code == 200
     s = client.get("/api/state").get_json()
     assert s["ignition"]["state"] == "SAFE" and s["telemetry"]["link"] == "OFFLINE"
-    r = client.post("/api/ignition/arm")
-    assert r.status_code == 409 and "telemetry" in r.get_json()["error"]
-    assert client.post("/api/ignition/abort").get_json()["ok"]
+    assert len(s["ignition"]["pads"]) == 4 and s["layout"]["mode"] in ("single", "split", "main3", "grid")
+    r = client.post("/api/launch/arm")
+    assert r.status_code == 409 and "ESP32" in r.get_json()["error"]
+    assert client.post("/api/launch/abort").get_json()["ok"]
+    assert client.post("/api/launch/start", json={"pad": 0, "held_s": 0.1}).status_code == 409
+    live = client.get("/api/live").get_json()
+    assert live["title"] and len(live["pads"]) == 4 and "hardware" not in live
     system.stop()
+
+
+def test_other_devices_get_the_audience_screen_only(tmp_path):
+    system, _ = _system(tmp_path)
+    from teststand.web.server import create_app
+    client = create_app(system).test_client()
+    remote = {"REMOTE_ADDR": "192.168.1.77"}
+    assert client.get("/live", environ_base=remote).status_code == 200
+    assert client.get("/api/live", environ_base=remote).status_code == 200
+    assert client.get("/static/launch.css", environ_base=remote).status_code == 200
+    assert client.get("/", environ_base=remote).status_code == 302          # sent to /live
+    for path in ("/api/state", "/settings", "/api/settings", "/firmware"):
+        assert client.get(path, environ_base=remote).status_code == 403, path
+    for path in ("/api/launch/arm", "/api/launch/start", "/api/layout", "/api/record/start", "/api/settings"):
+        assert client.post(path, json={}, environ_base=remote).status_code == 403, path
+    assert system.ignition.state == "SAFE"
+
+
+def test_layout_is_shared_and_kept(tmp_path):
+    from teststand.layout import Layout
+    ids = ["a", "b", "c"]
+    lay = Layout(tmp_path / "layout.json", lambda: ids)
+    assert lay.mode == "main3" and lay.slots == ["a", "b", "c"]
+    lay.set("grid")
+    assert lay.slots == ["a", "b", "c", None]
+    lay.set(slots=["c", "a", None, None])
+    again = Layout(tmp_path / "layout.json", lambda: ids)
+    assert again.mode == "grid" and again.slots[:2] == ["c", "a"]
+    with pytest.raises(ValueError):
+        lay.set("nine")
 
 
 def test_config_clamps_pulse_and_rejects_bad_driver(tmp_path):
@@ -303,14 +383,12 @@ def test_example_config_loads():
 
 # ---------------- v1.1: relay test, settings, system check, port in use ----------------
 def test_relay_test_rules_simulation():
-    ctl = IgnitionController(ign_cfg(), SimulationDriver(), link_ok=lambda: True)
+    ctl = ctl_for()
     ctl.start()
-    assert ctl.test_relay("arm") == 300
-    with pytest.raises(IgnitionError):
-        ctl.test_relay("both")
+    assert ctl.test_relay(0) == 300
     ctl.arm()
     with pytest.raises(IgnitionError):
-        ctl.test_relay("fire")   # only from SAFE
+        ctl.test_relay(0)   # only from SAFE
     ctl.stop()
 
 
@@ -319,12 +397,12 @@ def test_relay_test_reaches_fake_esp32(hub):
     threading.Thread(target=node.run, daemon=True).start()
     assert wait_for(hub.link_ok, 5)
     driver = Esp32Driver(hub, "PT-01")
-    ctl = IgnitionController(ign_cfg(), driver, link_ok=hub.link_ok)
+    ctl = IgnitionController(ign_cfg(), PADS, driver, link_ok=hub.link_ok)
     ctl.start()
-    ctl.test_relay("fire")
+    ctl.test_relay(0)
     assert wait_for(lambda: node.test_relays == ["fire"], 2)
     assert node.fire_count == 0
-    assert wait_for(lambda: driver.hardware_state()["module"] and driver.hardware_state()["ads_ready"], 3)
+    assert wait_for(lambda: driver.hardware_state()["module"], 3)
     ctl.stop(); node.stop()
 
 
@@ -359,12 +437,19 @@ def test_settings_save_cameras_and_password_kept(tmp_path, monkeypatch):
     monkeypatch.setattr(updater, "restart_later", lambda **kw: None)
     client = create_app(system).test_client()
     body = {"ignition": {"countdown_s": "7", "driver": "esp32"},
+            "launch": {"pads": [{"name": "Alpha", "pin": 15}, {"name": "Bravo", "pin": "4"},
+                                {"name": "", "pin": -1}, {"name": "Delta", "pin": -1}]},
             "cameras": [{"id": "c1", "name": "STAND", "enabled": True, "ip": "192.168.1.60", "brand": "tapo",
                          "user": "admin", "password": "s3cret"}]}
     r = client.post("/api/settings", json=body)
     assert r.get_json()["ok"], r.get_json()
     saved = yaml.safe_load(path.read_text())
     assert saved["ignition"]["countdown_s"] == 7 and saved["cameras"][0]["password"] == "s3cret"
+    assert saved["launch"]["pads"][1] == {"name": "Bravo", "pin": 4} and saved["launch"]["pads"][2]["name"] == "Rocket 3"
+    r = client.post("/api/settings", json={"launch": {"pads": [{"name": "A", "pin": 12}]}})
+    assert r.status_code == 400                              # GPIO 12 is not an allowed fire pin
+    r = client.post("/api/settings", json={"launch": {"pads": [{"name": "A", "pin": 4}, {"name": "B", "pin": 4}]}})
+    assert r.status_code == 400                              # same pin twice
     cfg = load_config(path)
     assert cfg["cameras"][0]["record_url"] == "rtsp://admin:s3cret@192.168.1.60:554/stream1"
     assert cfg["cameras"][0]["preview_url"].endswith("/stream2")
@@ -395,7 +480,8 @@ def test_system_check_runs(tmp_path):
     system.hub.start()
     j = create_app(system).test_client().get("/api/check").get_json()
     ids = {c["id"]: c for c in j["checks"]}
-    assert {"network", "port", "firewall", "esp_ping", "esp_link", "adc", "ignition", "disk"} <= set(ids)
+    assert {"network", "port", "firewall", "esp_ping", "esp_link", "ignition", "disk"} <= set(ids)
+    assert "adc" not in ids
     assert ids["esp_link"]["status"] == "FAIL" and ids["esp_link"]["fix"]
     assert j["summary"] == "FAIL"
     system.hub.stop()
@@ -576,31 +662,6 @@ def test_other_commands_do_not_corrupt_firmware_upload(hub):
     finally:
         stop.set()
     assert node.ota_images[-1] == image
-    node.stop()
-
-
-def test_thrust_model_and_recorder_summary(hub, tmp_path):
-    import math
-    from teststand.thrust import ThrustModel, motor_class
-    m = ThrustModel({"enabled": True, "throat_mm": 10, "exit_mm": 10 * math.sqrt(10), "gamma": 1.2,
-                     "efficiency": 1.0, "ambient_bar": 1.013})
-    assert abs(m.cf(69) - 1.598) < 0.01            # textbook Cf for k=1.2, eps=10, ~70 bar
-    assert m.force(0) == 0 and m.force(69) > 800
-    assert motor_class(300) == "H" and motor_class(700) == "J"
-    assert not ThrustModel({"enabled": True, "throat_mm": 0}).enabled
-    node = FakeNode("127.0.0.1", hub.port, burn_s=0.5, peak_bar=40)
-    threading.Thread(target=node.run, daemon=True).start()
-    assert wait_for(hub.link_ok, 5)
-    cams = type("C", (), {"start_recording": lambda *a: None, "stop_recording": lambda *a: None, "snapshot": lambda *a: []})()
-    rec = Recorder(dict(DEFAULTS["recorder"], directory=str(tmp_path)), hub,
-                   cams, ThrustModel({"enabled": True, "throat_mm": 8, "exit_mm": 20, "gamma": 1.04}))
-    rec.start("test")
-    node.burn_start = time.time()
-    time.sleep(1.5)
-    summary = rec.stop("test")
-    assert summary["thrust_estimated"] and summary["peak_thrust_n"] > 100 and summary["total_impulse_ns"] > 10
-    header = (tmp_path / summary["session"] / "pressure.csv").read_text().splitlines()[0]
-    assert header.endswith("thrust_n_estimated")
     node.stop()
 
 

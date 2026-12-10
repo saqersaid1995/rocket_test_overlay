@@ -1,22 +1,30 @@
-"""Web section: the operator console (one page) and its small JSON API.
+"""Web section: the operator console, the audience screen and a small JSON API.
 
 The web layer only forwards operator commands to the other sections and shows
-their status. It has no ignition logic of its own.
+their status. It has no launch logic of its own.
 
-Console watchdog: the page polls /api/state ~10 times per second. If the system
-is ARMED or counting down and no console has polled for 3 seconds (browser
-closed, laptop asleep, network cable pulled), ignition is aborted to SAFE.
+Who may do what
+  this PC (localhost)       everything: console, settings, launch commands
+  any other device          the audience screen only (/live, its status feed
+                            and the camera video). Every other request: 403.
+
+Console watchdog: the console polls /api/state ~10 times per second. If the
+system is ARMED or counting down and no console has polled for 3 seconds
+(browser closed, laptop asleep), the launch sequence is aborted to SAFE.
+Audience screens poll /api/live, which does not count as the console.
 """
 from __future__ import annotations
 
+import ipaddress
 import os
+import socket
 import threading
 import time
 
 from flask import Flask, Response, abort, jsonify, render_template, request
 
 from .. import events, updater
-from ..ignition.controller import ARMED, COUNTDOWN, IgnitionError
+from ..ignition.controller import ARMED, COUNTDOWN, FIRING, IgnitionError
 
 CONSOLE_TIMEOUT_S = 3.0
 
@@ -29,7 +37,7 @@ def create_app(system) -> Flask:
     def watchdog():
         while True:
             time.sleep(0.25)
-            if system.ignition.state in (ARMED, COUNTDOWN) and time.time() - last_poll["t"] > CONSOLE_TIMEOUT_S:
+            if system.ignition.state in (ARMED, COUNTDOWN, FIRING) and time.time() - last_poll["t"] > CONSOLE_TIMEOUT_S:
                 system.ignition.abort("operator console lost contact")
 
     threading.Thread(target=watchdog, name="console-watchdog", daemon=True).start()
@@ -40,19 +48,76 @@ def create_app(system) -> Flask:
     def fail(message: str, code: int = 409):
         return jsonify(ok=False, error=message), code
 
+    # ----- who may do what -----
+    REMOTE_OK = ("/live", "/api/live", "/camera/", "/static/", "/favicon.ico")
+
+    def _is_local(addr: str | None) -> bool:
+        try:
+            return ipaddress.ip_address((addr or "").split("%")[0]).is_loopback
+        except ValueError:
+            return False
+
+    @app.before_request
+    def only_audience_from_outside():
+        if _is_local(request.remote_addr):
+            return None
+        if request.method == "GET" and request.path.startswith(REMOTE_OK):
+            return None
+        if request.path == "/":
+            from flask import redirect
+            return redirect("/live")
+        return jsonify(ok=False, error="This screen is view-only. Control is on the launch PC."), 403
+
+    aud_cache = {"t": 0.0, "urls": []}
+
+    def audience_urls() -> list[str]:
+        """Addresses other screens can use to open /live (refreshed every 20 s)."""
+        if time.time() - aud_cache["t"] < 20:
+            return aud_cache["urls"]
+        ips = set()
+        try:
+            for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
+                ips.add(info[4][0])
+        except OSError:
+            pass
+        for target in (system.cfg["telemetry"].get("esp_ip") or "192.168.1.50", "8.8.8.8"):
+            try:   # the address this PC uses towards that network (no packet is sent)
+                with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as so:
+                    so.connect((target, 9))
+                    ips.add(so.getsockname()[0])
+            except OSError:
+                pass
+        port = system.cfg["web"]["port"]
+        good = sorted(ip for ip in ips if not ip.startswith(("127.", "169.254.", "0.")))
+        aud_cache.update(t=time.time(), urls=[f"http://{ip}:{port}/live" for ip in good])
+        return aud_cache["urls"]
+
     @app.get("/")
     def console():
         return render_template("console.html", cameras=system.cameras.snapshot(), cfg=system.cfg,
                                version=updater.version())
 
-    def _thrust_now():
-        th = system.thrust
-        if not th.enabled:
-            return {"enabled": False}
-        t = system.hub.snapshot()
-        return {"enabled": True, "n": th.force(t.get("pressure_bar")), "peak_n": th.force(t.get("peak_bar") or 0),
-                "max_n": th.force(system.cfg["pressure"]["max_expected_bar"]), "A": th.A, "B": th.B,
-                "ambient_bar": th.pa_bar}
+    @app.get("/live")
+    def live():
+        return render_template("live.html", cameras=system.cameras.snapshot(), cfg=system.cfg,
+                               version=updater.version())
+
+    def _live_state() -> dict:
+        ign = system.ignition.snapshot()
+        return {
+            "server_time": time.time(),
+            "title": system.cfg["audience"]["title"],
+            "state": ign["state"], "pad": ign["pad"], "t_minus": ign["t_minus"],
+            "countdown_s": ign["countdown_s"],
+            "pads": [{k: p[k] for k in ("index", "name", "status", "launches")} for p in ign["pads"]],
+            "layout": system.layout.snapshot(),
+            "cameras": [{k: c.get(k) for k in ("id", "name", "status", "mime")} for c in system.cameras.snapshot()],
+            "recording": system.recorder.active,
+        }
+
+    @app.get("/api/live")
+    def live_state():
+        return jsonify(_live_state())
 
     @app.get("/api/state")
     def state():
@@ -61,59 +126,54 @@ def create_app(system) -> Flask:
         return jsonify(
             server_time=time.time(),
             telemetry=system.hub.snapshot(),
-            pressure_cfg=system.cfg["pressure"],
-            thrust=_thrust_now(),
             ignition=system.ignition.snapshot(),
             recorder=system.recorder.snapshot(),
             cameras=system.cameras.snapshot(),
+            layout=system.layout.snapshot(),
             hardware=system.hardware.summary(),
+            audience_urls=audience_urls(),
             events=events.recent(after),
         )
 
-    @app.get("/api/history")
-    def history():
-        seconds = min(float(request.args.get("s", 30)), 60)
-        return jsonify(points=system.hub.history(seconds), server_time=time.time())
-
-    # ----- ignition -----
-    @app.post("/api/ignition/<action>")
-    def ignition(action: str):
+    # ----- launch -----
+    @app.post("/api/launch/<action>")
+    def launch(action: str):
         ign = system.ignition
+        body = request.get_json(silent=True) or {}
         try:
             if action == "arm":
                 ign.arm()
             elif action == "disarm":
                 ign.disarm()
             elif action == "start":
-                body = request.get_json(silent=True) or {}
                 if float(body.get("held_s", 0)) < ign.cfg["hold_to_start_s"] - 0.05:
-                    return fail("Hold the START button longer")
-                ign.start_countdown()
+                    return fail("Hold the LAUNCH button longer")
+                ign.start_countdown(int(body.get("pad", -1)))
             elif action == "abort":
                 ign.abort("operator ABORT")
+            elif action == "test":
+                ign.test_relay(int(body.get("pad", -1)))
+            elif action == "reset":
+                ign.reset_launches()
+            elif action == "sync-pins":
+                if not ign.sync_pins():
+                    return fail("Could not send the pins: the system must be SAFE and the ESP32 connected")
             else:
                 abort(404)
         except IgnitionError as exc:
-            events.log("IGNITION", f"Refused: {exc}", "WARN")
+            events.log("LAUNCH", f"Refused: {exc}", "WARN")
             return fail(str(exc))
         return ok(ignition=ign.snapshot())
 
-    # ----- pressure -----
-    @app.post("/api/pressure/<action>")
-    def pressure(action: str):
-        hub = system.hub
-        if action == "zero":
-            if system.ignition.state != "SAFE":
-                return fail("Zero only when SAFE")
-            if hub.tare() is None:
-                return fail("No pressure data yet")
-        elif action == "clear-zero":
-            hub.clear_tare()
-        elif action == "reset-peak":
-            hub.reset_peak()
-        else:
-            abort(404)
-        return ok()
+    # ----- program layout (console + audience) -----
+    @app.post("/api/layout")
+    def layout():
+        body = request.get_json(silent=True) or {}
+        try:
+            snap = system.layout.set(body.get("mode"), body.get("slots"))
+        except ValueError as exc:
+            return fail(str(exc), 400)
+        return ok(layout=snap)
 
     # ----- recording -----
     @app.post("/api/record/<action>")
@@ -173,7 +233,7 @@ def create_app(system) -> Flask:
     # ----- system: version, updates, shutdown -----
     def _busy() -> str | None:
         if system.ignition.state != "SAFE":
-            return "Ignition must be SAFE"
+            return "Launch control must be SAFE"
         if system.recorder.active:
             return "Stop the recording first"
         return None
@@ -233,6 +293,6 @@ def create_app(system) -> Flask:
 
     @app.get("/health")
     def health():
-        return jsonify(ok=True, telemetry=system.hub.snapshot()["link"], ignition=system.ignition.state)
+        return jsonify(ok=True, link=system.hub.snapshot()["link"], launch=system.ignition.state)
 
     return app

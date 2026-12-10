@@ -1,8 +1,8 @@
 """Firmware section: edit, compile and upload the ESP32 code over Ethernet.
 
   * The working copy of the sketch lives in data/firmware/<name>/<name>.ino
-    (not tracked by Git, so SFT STELLAR updates never overwrite your edits).
-    It starts as a copy of firmware/esp32_pressure_ota from SFT STELLAR.
+    (not tracked by Git, so LCS STELLAR updates never overwrite your edits).
+    It starts as a copy of firmware/esp32_pressure_ota (4 launch channels).
   * Compile uses arduino-cli (bundled with Arduino IDE 2) with the boards and
     libraries already installed in Arduino IDE.
   * Upload sends the .bin to the ESP32 over the telemetry TCP link (OTA_BEGIN →

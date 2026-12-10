@@ -20,7 +20,7 @@ from .cameras.camera import ffmpeg_path
 
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 IS_WIN = os.name == "nt"
-RULE_NAME = "SFT STELLAR telemetry"
+RULE_NAME = "LCS STELLAR"
 
 
 def _run(cmd: list[str], timeout: float = 8) -> tuple[int, str]:
@@ -114,20 +114,20 @@ def firewall_status(port: int) -> dict:
             "blocked_programs": sorted({ln[6:].strip() for ln in out.splitlines() if ln.startswith("BLOCK=")})}
 
 
-def fix_firewall(port: int) -> str:
-    """Open TCP `port` and allow this Python, removing Windows 'block' rules for Python.
+def fix_firewall(port: int, web_port: int | None = None) -> str:
+    """Open TCP `port` (and the audience web port) and allow this Python, removing Windows 'block' rules for Python.
     Windows shows a permission (UAC) prompt. Returns a short message."""
     if not IS_WIN:
         return "Firewall fix is only needed on Windows"
     folder = Path(sys.executable).parent
-    script = Path(os.environ.get("TEMP", str(folder))) / "sft_stellar_firewall.ps1"
+    script = Path(os.environ.get("TEMP", str(folder))) / "lcs_stellar_firewall.ps1"
     lines = [
         "$ErrorActionPreference = 'SilentlyContinue'",
         "Get-NetFirewallRule -Direction Inbound -Action Block | Where-Object {",
         "  ($_ | Get-NetFirewallApplicationFilter).Program -match 'python' } | Remove-NetFirewallRule",
         f"Get-NetFirewallRule -DisplayName '{RULE_NAME}*' | Remove-NetFirewallRule",
         f"New-NetFirewallRule -DisplayName '{RULE_NAME}' -Direction Inbound -Protocol TCP "
-        f"-LocalPort {port} -Action Allow -Profile Any | Out-Null",
+        f"-LocalPort {port}{f',{web_port}' if web_port else ''} -Action Allow -Profile Any | Out-Null",
     ]
     for exe in ("pythonw.exe", "python.exe"):
         lines.append(f"New-NetFirewallRule -DisplayName '{RULE_NAME} ({exe})' -Direction Inbound "
@@ -307,7 +307,7 @@ def run_all(system) -> list[dict]:
         checks.append(_check("port", f"Receiver port {port}", "FAIL",
                              f"Port {port} is used by {owner or 'another program'}.",
                              "Close the other program (for example the old Stellar Ops / edge gateway). "
-                             "SFT STELLAR connects by itself within 5 seconds."))
+                             "LCS STELLAR connects by itself within 5 seconds."))
     else:
         checks.append(_check("port", f"Receiver port {port}", "OK", f"Listening on TCP {port}."))
 
@@ -338,7 +338,7 @@ def run_all(system) -> list[dict]:
         checks.append(_check("firewall3", "Other firewall", "WARN",
                              f"Firewall software running: {', '.join(others)}. It can block the ESP32 even "
                              "when the Windows firewall allows it.",
-                             f"In {others[0]}: allow 'pythonw.exe' / 'python.exe' from the SFT STELLAR folder, or "
+                             f"In {others[0]}: allow 'pythonw.exe' / 'python.exe' from the LCS STELLAR folder, or "
                              "mark the Ethernet network as trusted (Home / Private)."))
 
     # 4. ESP32 reachable
@@ -357,10 +357,10 @@ def run_all(system) -> list[dict]:
     # 5. ESP32 connected to us
     attempt = snap.get("last_attempt")
     if snap["link"] in ("LIVE", "NO DATA", "STALE"):
-        checks.append(_check("esp_link", "ESP32 → SFT STELLAR link", "OK",
+        checks.append(_check("esp_link", "ESP32 → LCS STELLAR link", "OK",
                              f"Connected from {snap['remote']} ({snap['firmware']})."))
     elif snap.get("ignored_device"):
-        checks.append(_check("esp_link", "ESP32 → SFT STELLAR link", "FAIL",
+        checks.append(_check("esp_link", "ESP32 → LCS STELLAR link", "FAIL",
                              f"An ESP32 called '{snap['ignored_device']}' connected, but this console "
                              f"expects '{tcfg['device_id']}'.",
                              "Set the device ID in Settings → ESP32 to match."))
@@ -375,45 +375,36 @@ def run_all(system) -> list[dict]:
             detail += f" Last connection attempt: {attempt['from']}."
         elif reachable:
             detail += " The ESP32 is on the network but sends nothing here."
-        checks.append(_check("esp_link", "ESP32 → SFT STELLAR link", "FAIL", detail, hint))
+        checks.append(_check("esp_link", "ESP32 → LCS STELLAR link", "FAIL", detail, hint))
 
-    # 6. Pressure data / ADC
-    if snap["link"] == "LIVE":
-        v = snap.get("voltage_v")
-        if v is not None and v < 0.01:
-            checks.append(_check("adc", "Pressure sensor", "WARN",
-                                 f"Data arriving at {snap['rate_hz']} Hz but the sensor reads {v:.3f} V.",
-                                 "Check the sensor power and wiring (VCC / signal / shunt resistor)."))
-        elif v is not None and v > 4.9:
-            checks.append(_check("adc", "Pressure sensor", "WARN",
-                                 f"Sensor at {v:.2f} V — at the top of the ADC range (saturated).",
-                                 "Check the sensor wiring and the ADS1115 gain."))
-        else:
-            checks.append(_check("adc", "Pressure sensor", "OK",
-                                 f"{snap['rate_hz']} Hz, {snap['pressure_bar']:.2f} bar"
-                                 + (f", {v:.3f} V" if v is not None else "") + "."))
-    elif snap["link"] == "NO DATA":
-        checks.append(_check("adc", "Pressure sensor", "FAIL",
-                             "The ESP32 is connected but sends no samples — the ADS1115 was not found.",
-                             "Check the ADS1115 wiring (SDA 21, SCL 22, 3.3 V, GND) and restart the ESP32."))
-    else:
-        checks.append(_check("adc", "Pressure sensor", "INFO", "Waiting for the ESP32 link."))
-
-    # 7. Ignition module
+    # 6. Launch relays
+    lsnap = system.ignition.snapshot()
+    wired = [p for p in lsnap["pads"] if p["pin"] >= 0]
     if ign["driver"] == "simulation":
-        checks.append(_check("ignition", "Ignition", "INFO",
+        checks.append(_check("ignition", "Launch relays", "INFO",
                              "SIMULATION mode — no relay will switch.",
-                             "When the bench test is done: Settings → Ignition → Output = ESP32."))
+                             "When the bench test is done: Settings → Launch → Output = ESP32."))
     elif snap["link"] == "OFFLINE":
-        checks.append(_check("ignition", "Ignition", "FAIL", "ESP32 not connected."))
+        checks.append(_check("ignition", "Launch relays", "FAIL", "ESP32 not connected."))
     elif not hw.get("module"):
-        checks.append(_check("ignition", "Ignition", "FAIL",
-                             "The ESP32 does not report an ignition module — the firmware on it is the "
-                             "old version without ignition.ino.",
-                             "Upload firmware/esp32_pressure_node (both tabs) from the SFT STELLAR folder."))
+        checks.append(_check("ignition", "Launch relays", "FAIL",
+                             "The ESP32 does not report its relay module.",
+                             "Upload the firmware from the Firmware page."))
+    elif hw.get("pins") is None:
+        checks.append(_check("ignition", "Launch relays", "WARN",
+                             "The firmware on the ESP32 has one fire relay only (GPIO 15).",
+                             "Upload the 4-launch firmware from the Firmware page."))
+    elif not wired:
+        checks.append(_check("ignition", "Launch relays", "WARN", "No rocket has a fire pin.",
+                             "Settings → Launch: set the GPIO of each rocket's relay."))
+    elif not lsnap["pins_synced"]:
+        checks.append(_check("ignition", "Launch relays", "WARN",
+                             f"The ESP32 has pins {hw['pins']}, Settings say "
+                             f"{[p['pin'] for p in lsnap['pads']]}.",
+                             "Press 'Send pins to ESP32' on the console (system must be SAFE)."))
     else:
-        checks.append(_check("ignition", "Ignition", "OK",
-                             f"ESP32 ignition module answering, state {hw['state']}."))
+        checks.append(_check("ignition", "Launch relays", "OK",
+                             ", ".join(f"{p['name']} GPIO {p['pin']}" for p in wired) + f" · state {hw['state']}."))
 
     # 8. Cameras
     cams = system.cameras.snapshot()

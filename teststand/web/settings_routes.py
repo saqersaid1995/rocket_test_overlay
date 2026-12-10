@@ -1,8 +1,8 @@
 """Settings page, System check and relay test API.
 
 Settings are written to config.yaml and the console restarts (about 5 s) so every
-section starts cleanly with the new values. Saving is refused unless ignition is
-SAFE and nothing is recording.
+section starts cleanly with the new values. Saving is refused unless launch
+control is SAFE and nothing is recording.
 """
 from __future__ import annotations
 
@@ -20,12 +20,10 @@ from ..ignition.controller import IgnitionError
 
 EDITABLE = {
     "telemetry": {"esp_ip": str, "listen_port": int, "device_id": str},
-    "pressure": {"max_expected_bar": float, "alarm_bar": float},
     "ignition": {"driver": str, "countdown_s": int, "pulse_ms": int, "hold_to_start_s": float,
                  "arm_timeout_s": int, "relay_test_ms": int},
-    "recorder": {"directory": str, "pre_trigger_s": int, "auto_record": bool, "auto_stop_after_fire_s": int},
-    "thrust": {"enabled": bool, "propellant": str, "gamma": float, "throat_mm": float, "exit_mm": float,
-               "ambient_bar": float, "efficiency": float, "propellant_g": float},
+    "recorder": {"directory": str, "auto_record": bool, "auto_stop_after_fire_s": int},
+    "audience": {"title": str},
 }
 CAMERA_FIELDS = {"id": str, "name": str, "enabled": bool, "ip": str, "user": str, "password": str,
                  "port": int, "brand": str, "record_path": str, "preview_path": str,
@@ -50,7 +48,7 @@ def register(app, system) -> None:
 
     def busy() -> str | None:
         if system.ignition.state != "SAFE":
-            return "Ignition must be SAFE"
+            return "Launch control must be SAFE"
         if system.recorder.active:
             return "Stop the recording first"
         return None
@@ -75,28 +73,12 @@ def register(app, system) -> None:
                 c["password"] = "********"   # never sent back to the page
             cams.append(c)
         data["cameras"] = cams
+        data["launch"] = {"pads": cfg["launch"]["pads"]}
+        from ..config import ALLOWED_PINS
+        data["allowed_pins"] = ALLOWED_PINS
         from ..diagnostics import local_ip_towards
         data["pc_ip"] = local_ip_towards(cfg["telemetry"].get("esp_ip") or "192.168.1.50")
         return ok(settings=data)
-
-    @app.post("/api/thrust/preview")
-    def thrust_preview():
-        """Numbers for the Thrust settings tab, before saving."""
-        from ..thrust import PROPELLANTS, ThrustModel
-        body = dict(request.get_json(silent=True) or {})
-        try:
-            for k in ("gamma", "throat_mm", "exit_mm", "ambient_bar", "efficiency", "propellant_g"):
-                body[k] = float(body.get(k) or 0) or None
-            if body.get("propellant") in PROPELLANTS:
-                body["gamma"] = PROPELLANTS[body["propellant"]]
-            body["enabled"] = True
-            m = ThrustModel(body)
-            if not m.enabled:
-                return ok(info=None, message="Enter the throat diameter")
-            ref = float(system.cfg["pressure"]["alarm_bar"])
-            return ok(info=m.info(ref_bar=ref), gamma=m.k)
-        except (TypeError, ValueError, ZeroDivisionError, OverflowError) as exc:
-            return fail(f"Check the numbers: {exc}", 400)
 
     @app.post("/api/settings")
     def save_settings():
@@ -136,6 +118,13 @@ def register(app, system) -> None:
                             cam.pop(k, None)
                     cams.append(cam)
                 user["cameras"] = cams
+            if "launch" in body:
+                pads = []
+                for i, raw in enumerate((body["launch"] or {}).get("pads") or []):
+                    pin = raw.get("pin")
+                    pads.append({"name": str(raw.get("name") or f"Rocket {i + 1}").strip()[:24],
+                                 "pin": int(pin) if pin not in (None, "") else -1})
+                user["launch"] = {"pads": pads}
             validate(user)
         except (ValueError, TypeError) as exc:
             return fail(f"Invalid setting: {exc}", 400)
@@ -185,7 +174,8 @@ def register(app, system) -> None:
         result = {}
 
         def work():
-            result["msg"] = diagnostics.fix_firewall(int(system.cfg["telemetry"]["listen_port"]))
+            result["msg"] = diagnostics.fix_firewall(int(system.cfg["telemetry"]["listen_port"]),
+                                                     int(system.cfg["web"]["port"]))
 
         t = threading.Thread(target=work)
         t.start()
@@ -261,12 +251,3 @@ def register(app, system) -> None:
             return fail(str(exc), 502)
         events.log("CAMERA", f"Camera {ip} settings changed: {', '.join(done) or 'nothing'}")
         return ok(done=done)
-
-    # ---------------- relay test ----------------
-    @app.post("/api/relay-test/<relay>")
-    def relay_test(relay: str):
-        try:
-            ms = system.ignition.test_relay(relay)
-        except IgnitionError as exc:
-            return fail(str(exc))
-        return ok(relay=relay, pulse_ms=ms)

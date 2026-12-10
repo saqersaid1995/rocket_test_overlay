@@ -1,59 +1,50 @@
-# Test Stand Console — configuration
-# Copy this file to config.yaml and edit it. config.yaml is not committed to Git.
+# LCS STELLAR — launch control configuration
+# Copy this file to config.yaml and edit it (or use the Settings page).
+# config.yaml is not committed to Git.
 
 web:
   host: 0.0.0.0
-  port: 5050                 # open http://localhost:5050
+  port: 5060                 # console: http://localhost:5060   audience: http://<this PC's IP>:5060/live
 
 telemetry:
   esp_ip: 192.168.1.50       # ESP32 Ethernet address (System check pings it)
   listen_port: 9100          # must match "Receiver TCP port" on the ESP32 page
   device_id: PT-01
-  stale_after_s: 1.0         # no data for 1 s -> link shown as STALE / LOST
-
-pressure:
-  max_expected_bar: 100      # sensor range (0-100 bar transducer)
-  alarm_bar: 80              # reading turns red above this
+  stale_after_s: 2.0         # no frame from the ESP32 for 2 s -> link lost
 
 ignition:
   # simulation : no physical output (training, screen checks)
-  # esp32      : real output through the ESP32 ignition module (ignition.ino)
+  # esp32      : real fire relays through the ESP32
   driver: simulation
   device_id: PT-01
   countdown_s: 10
   pulse_ms: 1000             # igniter on-time (max 3000, also capped in firmware)
-  hold_to_start_s: 1.5       # START must be held this long
-  arm_timeout_s: 120         # ARMED with no action -> back to SAFE
-  require_telemetry: true    # cannot ARM, and auto-ABORT, without live pressure data
-  relay_test_ms: 300         # RELAY TEST click length (one relay at a time, max 1000)
+  hold_to_start_s: 1.5       # LAUNCH must be held this long
+  arm_timeout_s: 300         # ARMED with no action -> back to SAFE
+  require_link: true         # cannot ARM, and auto-ABORT, without the ESP32 connected
+  relay_test_ms: 300         # relay test click length (one relay at a time, max 1000)
+
+launch:
+  pads:                      # pin = ESP32 GPIO of that rocket's fire relay, -1 = not wired
+    - {name: Rocket 1, pin: 15}     # allowed: 2, 4, 13, 14, 15, 16, 17
+    - {name: Rocket 2, pin: -1}
+    - {name: Rocket 3, pin: -1}
+    - {name: Rocket 4, pin: -1}
+
+audience:
+  title: STELLAR KINETICS — LAUNCH
 
 recorder:
   directory: data/sessions
-  pre_trigger_s: 10          # keep 10 s of pressure from before recording starts
   auto_record: true          # countdown start -> recording starts automatically
-  auto_stop_after_fire_s: 30
+  auto_stop_after_fire_s: 30 # stop this long after the last launch
 
 # IP cameras — easiest from the app: Settings → Cameras (scan, add, test).
-# IP cameras (RTSP). Use the camera's low-resolution sub-stream for preview
-# and the main stream for recording. Remove the list (cameras: []) for none.
 cameras:
   - id: cam1
-    name: STAND
-    preview_url: rtsp://admin:password@192.168.1.60:554/stream2
-    record_url:  rtsp://admin:password@192.168.1.60:554/stream1
-    enabled: false           # set true after entering the real camera address
-  - id: cam2
-    name: WIDE
-    url: rtsp://admin:password@192.168.1.61:554/stream1
-    enabled: false           # set true when the camera is connected
-
-thrust:                     # thrust estimated from chamber pressure (when no load cell is fitted)
-  enabled: false
-  propellant: KNSB          # KNSB, KNDX, KNSU, APCP or custom (then set gamma)
-  gamma: 1.04               # ratio of specific heats, two-phase flow
-  throat_mm: 0              # nozzle throat diameter
-  exit_mm: 0                # nozzle exit diameter
-  ambient_bar: 1.013        # air pressure at the stand
-  efficiency: 0.95          # real-nozzle correction, 0.90-0.95
-  propellant_g: 0           # propellant mass, for Isp (optional)
-
+    name: PAD
+    ip: 192.168.1.64
+    brand: hikvision
+    user: admin
+    password: password
+    enabled: false           # set true after entering the real camera password

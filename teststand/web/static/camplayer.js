@@ -8,7 +8,6 @@
  */
 (function () {
   "use strict";
-  const players = {};
   // Staying live without jumps: a little behind the newest frame the video plays
   // slightly faster to catch up (no skipped frames). It only jumps when it is far
   // behind (e.g. the tab was in the background), and then to a key frame.
@@ -35,7 +34,8 @@
       this.running = false;
       this.fallback = false;
       this.retry = null;
-      this.video.addEventListener("pause", () => this.video.play().catch(() => {}));
+      this.dead = false;
+      this.video.addEventListener("pause", () => { if (!this.dead) this.video.play().catch(() => {}); });
     }
 
     setMime(mime) {
@@ -47,7 +47,7 @@
     }
 
     start() {
-      if (this.running || this.fallback || !this.mime) return;
+      if (this.dead || this.running || this.fallback || !this.mime) return;
       if (!window.MediaSource || !MediaSource.isTypeSupported(this.mime)) return this.useFallback();
       this.running = true;
       this.queue = [];
@@ -140,18 +140,31 @@
       this.fallback = true;
       this.video.hidden = true;
       this.img.hidden = false;
-      const load = () => (this.img.src = this.img.dataset.src + "?t=" + Date.now());
+      const load = () => { if (!this.dead) this.img.src = this.img.dataset.src + "?t=" + Date.now(); };
       this.img.addEventListener("error", () => setTimeout(load, 3000));
       load();
     }
+
+    release() {
+      this.dead = true;
+      clearTimeout(this.retry);
+      this.stop();
+      this.img.removeAttribute("src");
+    }
   }
 
+  // One player per <figure class="cam" data-cam="ID"> (a camera can be on screen in a
+  // layout slot; when the layout changes the page releases the old figures).
   window.CamPlayer = {
     update(cam) {
-      const fig = document.getElementById("cam-" + cam.id);
-      if (!fig || !fig.querySelector("video")) return;
-      const p = players[cam.id] || (players[cam.id] = new Player(fig, cam.id));
-      if (cam.status === "LIVE") p.setMime(cam.mime);
+      document.querySelectorAll(`figure.cam[data-cam="${cam.id}"]`).forEach((fig) => {
+        if (!fig.querySelector("video")) return;
+        const p = fig._player || (fig._player = new Player(fig, cam.id));
+        if (cam.status === "LIVE") p.setMime(cam.mime);
+      });
+    },
+    release(fig) {
+      if (fig && fig._player) { fig._player.release(); fig._player = null; }
     },
   };
 })();

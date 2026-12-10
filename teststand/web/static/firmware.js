@@ -1,4 +1,4 @@
-/* SFT STELLAR firmware page */
+/* LCS STELLAR firmware page */
 (() => {
   "use strict";
   const $ = (id) => document.getElementById(id);
@@ -34,7 +34,7 @@
   $("fw-save").addEventListener("click", save);
   $("fw-compile").addEventListener("click", async () => { if (await save()) post("/api/firmware/compile", {}); });
   $("fw-both").addEventListener("click", async () => {
-    if (!confirm("Compile and upload this code to the ESP32 over Ethernet?\nPressure data stops for about a minute while the ESP32 updates and restarts.")) return;
+    if (!confirm("Compile and upload this code to the ESP32 over Ethernet?\nThe ESP32 is offline for about a minute while it updates and restarts.")) return;
     if (await save()) post("/api/firmware/compile", { upload: true });
   });
   $("fw-upload").addEventListener("click", async () => {

@@ -1,110 +1,44 @@
-# SFT STELLAR — Stellar Kinetics Test Stand Console
+# LCS STELLAR — Stellar Kinetics Launch Control
 
-<img src="assets/logo-256.png" width="96" alt="SFT STELLAR">
+<img src="assets/logo-256.png" width="96" alt="LCS STELLAR">
 
-A small, focused operator console for static-fire tests: **live pressure, ignition, cameras, recording.** Nothing else.
+The launch console for real launches: **cameras, launch controls for up to 4 rockets, video recording, and an audience screen** any device on the network can open. No pressure, no thrust — the ESP32 runs without a sensor and only drives the fire relays.
 
-This branch (`teststand/console`) replaces the large all-in-one Stellar Ops system for test-stand work. The older code is unchanged on its own branches (`main`, `development/stellar-ops-v2`, `feature/*`).
+Branch `launch/console`. It is built from SFT STELLAR (`teststand/console`, the static-fire console) and installs next to it in its own folder.
 
-## Sections — each one has its own job and its own code
+## What it does
 
-| Section | Folder | Job | Knows about |
-|---|---|---|---|
-| Telemetry | `teststand/telemetry/` | Receives 200 Hz pressure from the ESP32 over Ethernet (TCP 9100) | nothing else |
-| Ignition | `teststand/ignition/` | SAFE → ARMED → COUNTDOWN → FIRING, aborts, safety rules | "is telemetry live?" |
-| Cameras | `teststand/cameras/` | Live preview + recording, each camera in its own FFmpeg process | nothing else |
-| Recorder | `teststand/recorder/` | One folder per test: pressure CSV, video, event log, summary | telemetry, cameras |
-| Web console | `teststand/web/` | The operator page and its API; no logic of its own | all (read + commands) |
-| Firmware | `firmware/esp32_pressure_node/` | ESP32: pressure (`esp32_pressure_node.ino`) + ignition (`ignition.ino`) | — |
+| Part | Folder | Job |
+|---|---|---|
+| Launch | `teststand/ignition/` | SAFE → ARMED → COUNTDOWN (one rocket) → LIFTOFF → ARMED for the next rocket. ABORT returns everything to SAFE. |
+| ESP32 link | `teststand/telemetry/` | The ESP32 connects over Ethernet (TCP 9100). Its status frames every 0.5 s keep the link alive. |
+| Cameras | `teststand/cameras/` | Live picture passed to the browser unchanged (full resolution and frame rate, decoded on the graphics card) + recording at full quality. |
+| Program layout | `teststand/layout.py` | Which cameras are on screen and how the screen is split (1, 2, 1+2, 2×2, 1+3). The console and every audience screen show the same layout. |
+| Recorder | `teststand/recorder/` | One folder per session: camera videos, event log, which rockets launched and when. |
+| Web | `teststand/web/` | Console (this PC only) and the audience screen `/live` (any device). |
+| Firmware | `firmware/esp32_pressure_ota/` | 4 fire channels. The pin of each rocket is set in Settings and sent to the ESP32. |
 
-The sections are wired together in one place only: `teststand/app.py`.
-A camera that freezes or disconnects cannot slow down pressure or ignition — cameras run as separate processes and restart by themselves.
+## Safety rules
 
-## Install on Windows (no code needed)
+* Only this PC can control anything. Other devices get the audience screen (`/live`) and nothing else (HTTP 403).
+* ARM needs a checklist and the ESP32 connected (live relays). Each launch needs LAUNCH held for 1.5 s.
+* Only one rocket counts down at a time. ABORT (button, Esc or Space) stops everything.
+* The ESP32 goes SAFE by itself if the PC stops sending keep-alives (1.5 s), if the link drops, or if the console window closes (3 s).
+* A rocket without a fire pin cannot be launched. Fire pins are limited to GPIO 2, 4, 13, 14, 15, 16, 17 and cannot be shared.
 
-1. Run `install/Install SFT STELLAR.bat` (double-click).
-2. It installs Git/Python if missing, downloads SFT STELLAR from GitHub to `%USERPROFILE%\SFT STELLAR`, sets up Python, and creates **SFT STELLAR** icons on the Desktop and Start Menu.
-3. Double-click the icon: the console starts in the background and opens in its own window.
+## Install on Windows
 
-**Updates:** press **Check for updates** in the top bar. It shows what is new and installs it with one click (only when ignition is SAFE and nothing is recording), then restarts. Your `config.yaml` and test data are never touched.
-**Settings** (top right): System check · Cameras (scan network, add by IP + brand, test picture) · ESP32 & network · Ignition · Pressure · Recording. Saving restarts the console (about 5 s).
-**SYSTEMS bar:** ESP32 link, sensor, ignition module and each camera, green / amber / red. Click it for the full System check with what to do.
-**RELAY TEST** (ignition panel): clicks the ARM relay or the FIRE relay alone, only when SAFE.
-**Close:** the power button stops the console. Log file: `data/logs/console.log`.
+1. Run `install/Install LCS STELLAR.bat`.
+2. It installs to `%USERPROFILE%\LCS STELLAR` and creates the **LCS STELLAR** icon.
+3. Double-click the icon. Console: `http://localhost:5060`. Audience screen: `http://<this PC's IP>:5060/live`.
 
-## Start (developer)
+SFT STELLAR and LCS STELLAR both talk to the ESP32 on port 9100, so run one of them at a time.
+
+## Developer
 
 ```bash
 pip install -r requirements.txt
-cp config.example.yaml config.yaml      # Windows: copy config.example.yaml config.yaml
+cp config.example.yaml config.yaml
 python -m teststand.app --config config.yaml
+python -m pytest -q tests
 ```
-
-Open **http://localhost:5050**. On the ESP32 setup page (Wi-Fi `PressureMonitor` → `http://192.168.4.1`) the *Stellar Ops receiver IP* must be this PC's Ethernet IP (default `192.168.1.10`) and the port `9100`.
-
-### Try it without hardware
-
-```bash
-python -m teststand.app                                 # terminal 1 (defaults: simulation ignition)
-python -m teststand.telemetry.simulator --peak 45       # terminal 2: fake ESP32 with a simulated burn
-```
-
-To exercise the full ESP32 command path with the fake node, set `ignition.driver: esp32` in `config.yaml`.
-Any local video file can be used as a camera (`url: test.mp4`) for screen checks.
-
-## Firing sequence
-
-1. **ARM** — confirm the three checks (range clear, igniter ready, sensors checked). Blocked if pressure telemetry is not LIVE.
-2. **HOLD TO START COUNTDOWN** — hold for 1.5 s. Recording (pressure + all cameras) starts automatically.
-3. Countdown runs (default 10 s). At T-0 the igniter gets one pulse (default 1000 ms).
-4. System returns to **SAFE** by itself. Recording stops 30 s after the fire.
-
-**ABORT** (button, `Esc` or `Space`) returns to SAFE at any time.
-
-### Automatic aborts
-
-| Condition | Where it is enforced |
-|---|---|
-| Pressure telemetry lost while ARMED / counting down | console |
-| Operator page closed or frozen for 3 s while ARMED / counting down | console |
-| ARMED with no action for 120 s | console |
-| ESP32 does not confirm ARMED at T-0 | console |
-| ARM keep-alive stops for 1.5 s (PC crash, cable pulled) | **ESP32** |
-| Ethernet link to the console lost | **ESP32** |
-| Fire pulse longer than 3000 ms | **ESP32** (capped) |
-| Command with bad CRC or for another device | **ESP32** (ignored) |
-
-## Ignition hardware (`firmware/esp32_pressure_node/ignition.ino`)
-
-- `IGN_ARM_PIN` (GPIO 13) is HIGH while armed → arming relay.
-- `IGN_FIRE_PIN` (GPIO 4) is HIGH for the pulse → fire relay / MOSFET.
-- Wire the igniter so current flows **only when both** are closed. Both outputs are LOW at boot.
-- **Check the pin numbers against your wiring before uploading. First test with a lamp or LED, not an igniter.**
-- `ignition.driver: simulation` (default) never sends anything to the hardware. Switch to `esp32` only when the bench test is done.
-
-## Test data
-
-Each test is saved in `data/sessions/<date_time>/`:
-
-- `pressure.csv` — every 200 Hz sample, including 10 s before recording started
-- `cam1.mkv`, `cam2.mkv` — full-quality camera video (stream copy, no re-encoding)
-- `events.log` — everything the operator and the system did
-- `summary.json` — peak pressure, fire time, time to peak, burn-time estimate
-
-## Tests
-
-```bash
-pip install pytest
-python -m pytest -q
-```
-
----
-
-## ملخص بالعربي
-
-نظام بسيط لتشغيل منصة الاختبار: قراءة الضغط، زر الإشعال، الكاميرات، والتسجيل. كل قسم في مجلد مستقل وله كوده الخاص، ولا يؤثر تعطّل قسم على الأقسام الأخرى.
-
-- التشغيل: `python -m teststand.app --config config.yaml` ثم افتح `http://localhost:5050`.
-- الإشعال افتراضياً **محاكاة** (لا يخرج أي إشارة). غيّر `ignition.driver` إلى `esp32` فقط بعد تجربة الدارة بلمبة أو LED.
-- راجع أرقام المنافذ `IGN_FIRE_PIN` و`IGN_ARM_PIN` في `ignition.ino` قبل الرفع على الـ ESP32.
-- ABORT متاح دائماً (الزر أو `Esc` أو `Space`)، والنظام يرجع SAFE تلقائياً عند انقطاع البيانات أو الاتصال.
