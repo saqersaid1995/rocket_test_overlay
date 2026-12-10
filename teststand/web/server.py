@@ -107,9 +107,9 @@ def create_app(system) -> Flask:
         return {
             "server_time": time.time(),
             "title": system.cfg["audience"]["title"],
-            "state": ign["state"], "pad": ign["pad"], "t_minus": ign["t_minus"],
+            "state": ign["state"], "pad": ign["pad"], "t_minus": ign["t_minus"], "t_zero": ign["t_zero"],
             "countdown_s": ign["countdown_s"],
-            "pads": [{k: p[k] for k in ("index", "name", "status", "launches")} for p in ign["pads"]],
+            "pads": [{k: p[k] for k in ("index", "name", "status", "launches", "delay_s", "ready")} for p in ign["pads"]],
             "layout": system.layout.snapshot(),
             "cameras": [{k: c.get(k) for k in ("id", "name", "status", "mime")} for c in system.cameras.snapshot()],
             "recording": system.recorder.active,
@@ -148,13 +148,11 @@ def create_app(system) -> Flask:
             elif action == "start":
                 if float(body.get("held_s", 0)) < ign.cfg["hold_to_start_s"] - 0.05:
                     return fail("Hold the LAUNCH button longer")
-                ign.start_countdown(int(body.get("pad", -1)))
+                ign.start_countdown()
             elif action == "abort":
                 ign.abort("operator ABORT")
             elif action == "test":
                 ign.test_relay(int(body.get("pad", -1)))
-            elif action == "reset":
-                ign.reset_launches()
             elif action == "sync-pins":
                 if not ign.sync_pins():
                     return fail("Could not send the pins: the system must be SAFE and the ESP32 connected")

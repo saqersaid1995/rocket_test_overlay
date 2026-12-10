@@ -6,7 +6,8 @@
   const S = window.STELLAR.status;   // shared helpers from shell.js
   let lastEventId = 0, state = null, failCount = 0;
   let countdownEnd = null;           // performance.now() ms at T-0
-  let lastLaunch = null;             // {name, t} of the latest launch (server time)
+  let tZero = null;                  // server time of T-0 of the current / last sequence
+  let launchCount = 0, flashUntil = 0;
   let clockOffset = 0;               // server_time - Date.now()/1000
   let editSlots = false, lastResult = null, firstRender = true;
 
@@ -87,9 +88,10 @@
 
     if (ign.state === "COUNTDOWN" && ign.t_minus !== null) countdownEnd = performance.now() + ign.t_minus * 1000;
     else countdownEnd = null;
-    let newest = null;
-    ign.pads.forEach((p) => p.launches.forEach((ts) => { if (!newest || ts > newest.t) newest = { name: p.name, t: ts }; }));
-    lastLaunch = newest;
+    tZero = ign.t_zero;
+    const launched = ign.pads.filter((p) => p.launches.length).length;
+    if (launched > launchCount) flashUntil = performance.now() + 1500;
+    launchCount = launched;
 
     renderPads(ign);
     renderStrip($("padstrip"), ign.pads, ign);
@@ -104,10 +106,10 @@
     }
     $("ign-note").textContent = note;
     $("ign-note").className = "small ign-note " + noteCls;
-    if (ign.state === "FIRING") S.flash("LIFTOFF", "fire"); else S.clearFx();
+    if (performance.now() < flashUntil) S.flash("LIFTOFF", "fire"); else S.clearFx();
 
     // ---- recorder ----
-    const busy = ign.state === "COUNTDOWN" || ign.state === "FIRING";
+    const busy = ign.state === "COUNTDOWN" || ign.state === "LAUNCHING";
     $("btn-rec").textContent = rec.active ? "Stop" : "Start";
     document.body.classList.toggle("recording", rec.active);
     $("btn-rec").disabled = rec.active && busy;
@@ -124,6 +126,8 @@
   }
 
   // ---------------- rockets (rail) ----------------
+  const STATUS_WORD = { READY: "Ready", "NO PIN": "No pin · not in the sequence", SCHEDULED: "Waiting", NEXT: "Next", LAUNCHED: "Launched" };
+  const tplus = (d) => "T+" + (Math.round(d * 10) / 10).toString().replace(/\.0$/, "") + " s";
   function renderPads(ign) {
     const ol = $("pads");
     const key = ign.pads.map((p) => p.name).join("|");
@@ -133,27 +137,24 @@
         `<li class="pad" data-pad="${p.index}">` +
         `<span class="pad-n">${String(p.index + 1).padStart(2, "0")}</span>` +
         `<div class="pad-id"><b>${escH(p.name)}</b><span class="pad-sub"></span></div>` +
-        `<button class="launch" data-pad="${p.index}"><span class="hold"></span><span class="lbl">Hold to launch</span></button></li>`).join("");
+        `<span class="pad-t"></span></li>`).join("");
       $("relaytest").innerHTML = ign.pads.map((p) => `<button class="small" data-test="${p.index}">Click ${escH(p.name)}</button>`).join("");
     }
     ign.pads.forEach((p) => {
       const li = ol.children[p.index];
       li.dataset.status = p.status;
-      const sub = li.querySelector(".pad-sub");
-      const pin = p.pin >= 0 ? `GPIO ${p.pin}` : "No pin";
-      const word = { READY: "Ready", "NO PIN": ign.physical ? "Set a pin in Settings" : "Ready", COUNTDOWN: "Countdown", FIRING: "Liftoff", LAUNCHED: `Launched ${p.launches.length > 1 ? "×" + p.launches.length : ""}` }[p.status] || p.status;
-      sub.textContent = ign.physical ? `${pin} · ${word}` : `Simulation · ${word}`;
-      const btn = li.querySelector("button.launch");
-      btn.disabled = ign.state !== "ARMED" || !p.ready;
-      btn.querySelector(".lbl").textContent = p.status === "LAUNCHED" ? "Hold to relaunch" : "Hold to launch";
-      btn.title = !p.ready ? "This rocket has no fire pin (Settings → Launch)" : ign.state !== "ARMED" ? "ARM first" : "Press and hold (or hold Enter)";
+      const pin = !ign.physical ? "Simulation" : p.pin >= 0 ? `GPIO ${p.pin}` : "No pin";
+      li.querySelector(".pad-sub").textContent = p.status === "NO PIN" ? STATUS_WORD["NO PIN"] : `${pin} · ${STATUS_WORD[p.status] || p.status}`;
+      li.querySelector(".pad-t").textContent = p.ready ? tplus(p.delay_s) : "–";
     });
+    const btn = $("btn-launch");
+    btn.disabled = ign.state !== "ARMED" || !ign.sequence.length;
+    btn.title = ign.state !== "ARMED" ? "ARM first" : "Press and hold (or hold Enter): countdown, then every rocket at its time";
     document.querySelectorAll("#relaytest button").forEach((b) => {
       const p = ign.pads[+b.dataset.test];
       b.disabled = ign.state !== "SAFE" || !p || !p.ready;
     });
     $("btn-sync").disabled = ign.state !== "SAFE" || !ign.physical;
-    $("btn-reset").disabled = ign.state !== "SAFE" || !ign.pads.some((p) => p.launches.length);
   }
 
   // stage lower-third: one entry per rocket
@@ -166,7 +167,8 @@
     pads.forEach((p) => {
       const li = ol.children[p.index];
       li.dataset.status = p.status;
-      li.querySelector(".ps-s").textContent = { READY: "Ready", "NO PIN": "Standby", COUNTDOWN: "Countdown", FIRING: "Liftoff", LAUNCHED: "Launched" }[p.status] || p.status;
+      li.querySelector(".ps-s").textContent = p.status === "LAUNCHED" ? "Launched" : p.status === "NO PIN" ? "Standby"
+        : p.status === "NEXT" ? `Next · ${tplus(p.delay_s)}` : tplus(p.delay_s);
     });
   }
 
@@ -331,33 +333,27 @@
     if (j.ok) $("relay-note").textContent = `${b.textContent.replace("Click ", "")} relay clicked.`;
   });
   $("btn-sync").addEventListener("click", async () => { const j = await api("/api/launch/sync-pins"); if (j.ok) toast("Pins sent to the ESP32"); });
-  $("btn-reset").addEventListener("click", () => {
-    if (window.confirm("Clear the launch marks of all rockets?")) api("/api/launch/reset");
-  });
-
   // ---------------- clock + countdown (60 fps) ----------------
   function frame() {
     $("clock").textContent = new Date().toLocaleTimeString([], { hour12: false });
     const ign = state && state.ignition;
-    const padName = ign && ign.pad !== null && ign.pads[ign.pad] ? ign.pads[ign.pad].name : "";
+    const now = Date.now() / 1000 + clockOffset;
     if (countdownEnd !== null) {
       const left = (countdownEnd - performance.now()) / 1000;
       $("countdown").textContent = left > 0 ? "T−" + mmss(Math.ceil(left)) : "T+00:00";
       $("tminus").textContent = left > 0 ? "T−" + left.toFixed(1) : "T+0";
-      $("t-label").textContent = `${padName} · Countdown`;
-    } else if (ign && ign.state === "FIRING") {
-      $("countdown").textContent = "T+00:00";
-      $("tminus").textContent = "LIFTOFF";
-      $("t-label").textContent = `${padName} · Liftoff`;
-    } else if (lastLaunch) {
-      const since = Date.now() / 1000 + clockOffset - lastLaunch.t;
-      $("countdown").textContent = "T+" + mmss(since);
-      $("tminus").textContent = "";
-      $("t-label").textContent = `Since ${lastLaunch.name} launch`;
+      $("t-label").textContent = "Launch sequence · Countdown";
+    } else if (ign && tZero !== null && (ign.state === "LAUNCHING" || launchCount)) {
+      const t = Math.max(0, now - tZero);
+      $("countdown").textContent = "T+" + mmss(t);
+      $("tminus").textContent = ign.state === "LAUNCHING" ? "T+" + t.toFixed(1) : "";
+      const next = ign.pad !== null ? ign.pads[ign.pad] : null;
+      $("t-label").textContent = performance.now() < flashUntil ? "Liftoff"
+        : next ? `Next · ${next.name} at ${tplus(next.delay_s)}` : "Mission time";
     } else if (ign) {
       $("countdown").textContent = "T−" + mmss(ign.countdown_s);
       $("tminus").textContent = "";
-      $("t-label").textContent = ign.state === "ARMED" ? "Armed · choose a rocket" : "Ready";
+      $("t-label").textContent = ign.state === "ARMED" ? "Armed · hold LAUNCH to start" : "Ready";
     }
     requestAnimationFrame(frame);
   }
@@ -371,7 +367,7 @@
     const ready = ign.pads.filter((p) => p.ready);
     const facts = [
       [!ign.physical || t.link === "LIVE", ign.physical ? (t.link === "LIVE" ? "ESP32 connected" : "ESP32 not connected") : "Simulation: no relay will switch"],
-      [ready.length > 0, `Rockets with a fire pin: ${ready.map((p) => p.name).join(", ") || "none"}`],
+      [ready.length > 0, ready.length ? "Sequence: " + ign.sequence.map((i) => `${ign.pads[i].name} ${tplus(ign.pads[i].delay_s)}`).join(", ") : "No rocket has a fire pin"],
       [!ign.physical || ign.pins_synced, ign.physical ? (ign.pins_synced ? "Pins on the ESP32 match Settings" : "Pins on the ESP32 differ from Settings") : "Pins: simulation"],
       [live === cams.length && cams.length > 0, cams.length ? `Cameras live: ${live} of ${cams.length}` : "No camera turned on"],
       [true, s.recorder.active ? "Recording is running" : "Recording starts by itself at countdown"],
@@ -392,46 +388,29 @@
   $("arm-cancel").addEventListener("click", () => closeModal(armModal));
   $("arm-confirm").addEventListener("click", async () => { closeModal(armModal); await api("/api/launch/arm"); });
 
-  // ---------------- hold to launch (one button per rocket) ----------------
-  let hold = null;   // {btn, pad, start, raf}
+  // ---------------- hold to launch (one button for the whole sequence) ----------------
+  const launchBtn = $("btn-launch"), holdFill = $("hold-fill");
+  let holdStart = null, holdRaf = 0;
   function holdTick() {
-    if (!hold) return;
-    const held = (performance.now() - hold.start) / 1000;
-    hold.btn.querySelector(".hold").style.width = Math.min(100, (held / CFG.hold_s) * 100) + "%";
-    if (held >= CFG.hold_s) {
-      const pad = hold.pad; holdCancel();
-      api("/api/launch/start", { pad, held_s: held });
-      return;
-    }
-    hold.raf = requestAnimationFrame(holdTick);
+    if (holdStart === null) return;
+    const held = (performance.now() - holdStart) / 1000;
+    holdFill.style.width = Math.min(100, (held / CFG.hold_s) * 100) + "%";
+    if (held >= CFG.hold_s) { holdCancel(); api("/api/launch/start", { held_s: held }); return; }
+    holdRaf = requestAnimationFrame(holdTick);
   }
-  function holdCancel() {
-    if (!hold) return;
-    cancelAnimationFrame(hold.raf);
-    hold.btn.querySelector(".hold").style.width = "0";
-    hold = null;
-  }
-  function holdBegin(btn) {
-    if (btn.disabled) return;
-    holdCancel();
-    hold = { btn, pad: +btn.dataset.pad, start: performance.now(), raf: 0 };
-    holdTick();
-  }
-  const pads = $("pads");
-  pads.addEventListener("pointerdown", (e) => {
-    const b = e.target.closest("button.launch");
-    if (!b) return;
-    b.setPointerCapture(e.pointerId);
-    holdBegin(b);
+  function holdCancel() { holdStart = null; cancelAnimationFrame(holdRaf); holdFill.style.width = "0"; }
+  launchBtn.addEventListener("pointerdown", (e) => {
+    if (launchBtn.disabled) return;
+    launchBtn.setPointerCapture(e.pointerId);
+    holdStart = performance.now(); holdTick();
   });
-  ["pointerup", "pointercancel", "lostpointercapture"].forEach((ev) => pads.addEventListener(ev, holdCancel, true));
-  pads.addEventListener("keydown", (e) => {
-    const b = e.target.closest("button.launch");
-    if (!b || e.key !== "Enter" || e.repeat) return;
-    e.preventDefault(); holdBegin(b);
+  ["pointerup", "pointercancel", "lostpointercapture"].forEach((ev) => launchBtn.addEventListener(ev, holdCancel));
+  launchBtn.addEventListener("keydown", (e) => {
+    if (e.key !== "Enter" || e.repeat || launchBtn.disabled) return;
+    e.preventDefault(); holdStart = performance.now(); holdTick();
   });
-  pads.addEventListener("keyup", (e) => { if (e.key === "Enter") holdCancel(); });
-  pads.addEventListener("focusout", holdCancel);
+  launchBtn.addEventListener("keyup", (e) => { if (e.key === "Enter") holdCancel(); });
+  launchBtn.addEventListener("blur", holdCancel);
 
   const doAbort = () => { holdCancel(); api("/api/launch/abort"); };
   $("btn-abort").addEventListener("click", doAbort);

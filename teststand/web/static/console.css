@@ -105,7 +105,7 @@ input[type=file]::file-selector-button{font:500 11.5px var(--sans);letter-spacin
 
 /* whole-UI state line under the top bar */
 body[data-state=ARMED] .topbar{border-bottom-color:var(--warn)}
-body[data-state=COUNTDOWN] .topbar,body[data-state=FIRING] .topbar{border-bottom-color:var(--fire)}
+body[data-state=COUNTDOWN] .topbar,body[data-state=LAUNCHING] .topbar{border-bottom-color:var(--fire)}
 .statebar{display:flex;align-items:center;gap:16px;padding:10px 24px;border-bottom:1px solid var(--hair);font-size:14px}
 .statebar b{font:400 24px/1 var(--cond);letter-spacing:.24em}
 .statebar.warn{background:var(--warn-bg)} .statebar.warn b{color:var(--warn)}

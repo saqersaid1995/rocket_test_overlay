@@ -6,7 +6,7 @@ import zlib
 import pytest
 
 from teststand.config import DEFAULTS, load_config
-from teststand.ignition.controller import ARMED, COUNTDOWN, FIRING, SAFE, IgnitionController, IgnitionError
+from teststand.ignition.controller import ARMED, COUNTDOWN, LAUNCHING, SAFE, IgnitionController, IgnitionError
 from teststand.ignition.drivers import Esp32Driver, SimulationDriver
 from teststand.recorder.session import Recorder
 from teststand.telemetry.protocol import ProtocolError, decode, encode
@@ -60,7 +60,8 @@ def test_esp32_status_frame_format_is_accepted():
 
 
 # ---------------- launch state machine ----------------
-PADS = [{"name": "R1", "pin": 15}, {"name": "R2", "pin": 4}, {"name": "R3", "pin": -1}, {"name": "R4", "pin": -1}]
+PADS = [{"name": "R1", "pin": 15, "delay_s": 0}, {"name": "R2", "pin": 4, "delay_s": 0.5},
+        {"name": "R3", "pin": -1, "delay_s": 1.0}, {"name": "R4", "pin": -1, "delay_s": 1.5}]
 
 
 def ctl_for(driver=None, link=lambda: True, pads=PADS, **kw):
@@ -80,48 +81,45 @@ def test_arm_blocked_without_esp32_link():
     ctl.stop()
 
 
-def test_four_launches_stay_armed_between_them():
+def test_one_button_fires_every_rocket_at_its_time():
     fired = []
-    ctl = ctl_for()
-    ctl.on("fire", lambda pad, t: fired.append(pad))
+    ctl = ctl_for(pulse_ms=200)
+    ctl.on("fire", lambda pad, t: fired.append((pad, t)))
     ctl.start()
     with pytest.raises(IgnitionError):
-        ctl.start_countdown(0)  # not armed
+        ctl.start_countdown()  # not armed
     ctl.arm()
-    for pad in (0, 1, 2, 3):        # simulation: every pad works
-        ctl.start_countdown(pad)
-        assert ctl.state == COUNTDOWN and ctl.pad == pad
-        assert wait_for(lambda: ctl.state == FIRING, 2)
-        assert wait_for(lambda: ctl.state == ARMED, 2)   # ready for the next rocket
-    assert fired == [0, 1, 2, 3]
-    snap = ctl.snapshot()
-    assert [p["status"] for p in snap["pads"]] == ["LAUNCHED"] * 4
-    with pytest.raises(IgnitionError):
-        ctl.start_countdown(9)
-    ctl.abort()
-    ctl.reset_launches()
-    assert all(p["status"] == "READY" for p in ctl.snapshot()["pads"])
+    ctl.start_countdown()
+    assert ctl.state == COUNTDOWN
+    t0 = ctl.t_zero
+    assert wait_for(lambda: ctl.state == LAUNCHING, 2)
+    assert wait_for(lambda: ctl.state == SAFE, 4)          # sequence complete -> SAFE
+    assert [p for p, _ in fired] == [0, 1, 2, 3]
+    for (pad, t), want in zip(fired, (0, 0.5, 1.0, 1.5)):
+        assert abs((t - t0) - want) < 0.1, (pad, t - t0)
+    assert [p["status"] for p in ctl.snapshot()["pads"]] == ["LAUNCHED"] * 4
     ctl.stop()
 
 
-def test_pad_without_pin_cannot_launch_on_live_relays():
-    class Live(SimulationDriver):
-        physical = True
-    ctl = ctl_for(Live())
+def test_live_sequence_skips_rockets_without_pin_and_abort_stops_the_rest():
+    fired = []
+    ctl = ctl_for(LiveSim(), pulse_ms=200)
+    ctl.on("fire", lambda pad, t: fired.append(pad))
     ctl.start()
+    assert ctl.sequence() == [0, 1]                        # R3, R4 have no pin
     ctl.arm()
-    with pytest.raises(IgnitionError):
-        ctl.start_countdown(2)          # R3 has no pin
-    assert ctl.snapshot()["pads"][2]["status"] == "NO PIN"
-    ctl.start_countdown(1)
-    ctl.abort()
+    ctl.start_countdown()
+    assert wait_for(lambda: fired == [0], 2)
+    ctl.abort()                                            # before R2 is due
+    time.sleep(0.8)
+    assert fired == [0] and ctl.state == SAFE
+    snap = ctl.snapshot()
+    assert [p["status"] for p in snap["pads"]] == ["LAUNCHED", "READY", "NO PIN", "NO PIN"]
     ctl.stop()
 
 
 def test_cannot_arm_when_no_rocket_has_a_pin():
-    class Live(SimulationDriver):
-        physical = True
-    ctl = ctl_for(Live(), pads=[{"name": "R1", "pin": -1}])
+    ctl = ctl_for(LiveSim(), pads=[{"name": "R1", "pin": -1}])
     ctl.start()
     with pytest.raises(IgnitionError):
         ctl.arm()
@@ -134,7 +132,7 @@ def test_abort_during_countdown_never_fires():
     ctl.on("fire", lambda *a: fired.append(a))
     ctl.start()
     ctl.arm()
-    ctl.start_countdown(0)
+    ctl.start_countdown()
     ctl.abort()
     time.sleep(0.8)
     assert ctl.state == SAFE and not fired
@@ -148,7 +146,7 @@ def test_link_loss_aborts_countdown():
     ctl.on("fire", lambda *a: fired.append(a))
     ctl.start()
     ctl.arm()
-    ctl.start_countdown(0)
+    ctl.start_countdown()
     link["ok"] = False
     assert wait_for(lambda: ctl.state == SAFE, 1)
     assert "link" in ctl.last_abort_reason
@@ -176,28 +174,26 @@ def hub():
     h.stop()
 
 
-def test_esp32_pins_and_launch_on_the_right_channel(hub):
+def test_esp32_pins_and_sequence_on_the_right_channels(hub):
     node = FakeNode("127.0.0.1", hub.port)
     node.no_sensor = True                       # LCS: no pressure sensor fitted
     threading.Thread(target=node.run, daemon=True).start()
     assert wait_for(hub.link_ok, 5)             # status frames alone keep the link up
     assert hub.snapshot()["link"] == "LIVE" and hub.snapshot()["samples"] == 0
 
+    pads = [{"name": "R1", "pin": 15, "delay_s": 0.8}, {"name": "R2", "pin": 4, "delay_s": 0},
+            {"name": "R3", "pin": -1, "delay_s": 2}, {"name": "R4", "pin": -1, "delay_s": 3}]
     driver = Esp32Driver(hub, "PT-01")
-    ctl = IgnitionController(ign_cfg(countdown_s=0.4), PADS, driver, link_ok=hub.link_ok)
+    ctl = IgnitionController(ign_cfg(countdown_s=0.4, pulse_ms=200), pads, driver, link_ok=hub.link_ok)
     ctl.start()
     assert ctl.sync_pins()
     assert wait_for(lambda: node.fire_pins == [15, 4, -1, -1], 2)
     assert wait_for(lambda: ctl.snapshot()["pins_synced"], 3)
     ctl.arm()
     assert wait_for(lambda: driver.hardware_state()["state"] == "ARMED", 2)
-    ctl.start_countdown(1)
-    assert wait_for(lambda: node.fired_channels == [1], 3)
-    assert wait_for(lambda: ctl.state == ARMED and node.state == "ARMED", 3)   # next rocket can go
-    ctl.start_countdown(0)
-    assert wait_for(lambda: node.fired_channels == [1, 0], 3)
-    ctl.abort()
-    assert wait_for(lambda: node.state == "SAFE", 2)
+    ctl.start_countdown()
+    assert wait_for(lambda: node.fired_channels == [1, 0], 4)     # R2 at T+0, then R1 at T+0.8
+    assert wait_for(lambda: ctl.state == SAFE and node.state == "SAFE", 3)
     ctl.stop()
     node.stop()
 
@@ -233,10 +229,12 @@ class NoCams:
 def test_recorder_saves_launches_and_events(tmp_path):
     rec = Recorder(dict(DEFAULTS["recorder"], directory=str(tmp_path), auto_stop_after_fire_s=60), NoCams(),
                    lambda i: f"Rocket {i + 1}")
-    rec.on_countdown(0, time.time() + 1)
+    rec.on_countdown(time.time() + 1)
     assert rec.active
     rec.on_fire(0, time.time())
     rec.on_fire(2, time.time())
+    rec.on_safe("sequence complete")
+    assert rec.snapshot()["auto_stop_pending"]
     summary = rec.stop("test")
     assert [x["rocket"] for x in summary["launches"]] == ["Rocket 1", "Rocket 3"]
     session = tmp_path / summary["session"]
@@ -263,7 +261,7 @@ def test_web_api(tmp_path):
     r = client.post("/api/launch/arm")
     assert r.status_code == 409 and "ESP32" in r.get_json()["error"]
     assert client.post("/api/launch/abort").get_json()["ok"]
-    assert client.post("/api/launch/start", json={"pad": 0, "held_s": 0.1}).status_code == 409
+    assert client.post("/api/launch/start", json={"held_s": 0.1}).status_code == 409
     live = client.get("/api/live").get_json()
     assert live["title"] and len(live["pads"]) == 4 and "hardware" not in live
     system.stop()
@@ -437,15 +435,19 @@ def test_settings_save_cameras_and_password_kept(tmp_path, monkeypatch):
     monkeypatch.setattr(updater, "restart_later", lambda **kw: None)
     client = create_app(system).test_client()
     body = {"ignition": {"countdown_s": "7", "driver": "esp32"},
-            "launch": {"pads": [{"name": "Alpha", "pin": 15}, {"name": "Bravo", "pin": "4"},
-                                {"name": "", "pin": -1}, {"name": "Delta", "pin": -1}]},
+            "launch": {"pads": [{"name": "Alpha", "pin": 15, "delay_s": 0}, {"name": "Bravo", "pin": "4", "delay_s": "2.5"},
+                                {"name": "", "pin": -1, "delay_s": 5}, {"name": "Delta", "pin": -1, "delay_s": 8}]},
             "cameras": [{"id": "c1", "name": "STAND", "enabled": True, "ip": "192.168.1.60", "brand": "tapo",
                          "user": "admin", "password": "s3cret"}]}
     r = client.post("/api/settings", json=body)
     assert r.get_json()["ok"], r.get_json()
     saved = yaml.safe_load(path.read_text())
     assert saved["ignition"]["countdown_s"] == 7 and saved["cameras"][0]["password"] == "s3cret"
-    assert saved["launch"]["pads"][1] == {"name": "Bravo", "pin": 4} and saved["launch"]["pads"][2]["name"] == "Rocket 3"
+    assert saved["launch"]["pads"][1] == {"name": "Bravo", "pin": 4, "delay_s": 2.5}
+    assert load_config(path)["launch"]["pads"][2]["name"] == "Rocket 3"
+    r = client.post("/api/settings", json={"launch": {"pads": [{"name": "A", "pin": 15, "delay_s": 0},
+                                                               {"name": "B", "pin": 4, "delay_s": 0.5}]}})
+    assert r.status_code == 400                              # closer than pulse + 0.5 s
     r = client.post("/api/settings", json={"launch": {"pads": [{"name": "A", "pin": 12}]}})
     assert r.status_code == 400                              # GPIO 12 is not an allowed fire pin
     r = client.post("/api/settings", json={"launch": {"pads": [{"name": "A", "pin": 4}, {"name": "B", "pin": 4}]}})

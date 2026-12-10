@@ -10,7 +10,7 @@ Branch `launch/console`. It is built from SFT STELLAR (`teststand/console`, the 
 
 | Part | Folder | Job |
 |---|---|---|
-| Launch | `teststand/ignition/` | SAFE → ARMED → COUNTDOWN (one rocket) → LIFTOFF → ARMED for the next rocket. ABORT returns everything to SAFE. |
+| Launch | `teststand/ignition/` | One LAUNCH button: SAFE → ARMED → COUNTDOWN → LAUNCHING (each rocket fires at its own T+ time, set in Settings) → SAFE. ABORT stops the rockets not yet fired. |
 | ESP32 link | `teststand/telemetry/` | The ESP32 connects over Ethernet (TCP 9100). Its status frames every 0.5 s keep the link alive. |
 | Cameras | `teststand/cameras/` | Live picture passed to the browser unchanged (full resolution and frame rate, decoded on the graphics card) + recording at full quality. |
 | Program layout | `teststand/layout.py` | Which cameras are on screen and how the screen is split (1, 2, 1+2, 2×2, 1+3). The console and every audience screen show the same layout. |
@@ -21,8 +21,8 @@ Branch `launch/console`. It is built from SFT STELLAR (`teststand/console`, the 
 ## Safety rules
 
 * Only this PC can control anything. Other devices get the audience screen (`/live`) and nothing else (HTTP 403).
-* ARM needs a checklist and the ESP32 connected (live relays). Each launch needs LAUNCH held for 1.5 s.
-* Only one rocket counts down at a time. ABORT (button, Esc or Space) stops everything.
+* ARM needs a checklist and the ESP32 connected (live relays). LAUNCH must be held for 1.5 s.
+* Rockets fire one relay pulse at a time, at least pulse + 0.5 s apart. ABORT (button, Esc or Space) stops everything.
 * The ESP32 goes SAFE by itself if the PC stops sending keep-alives (1.5 s), if the link drops, or if the console window closes (3 s).
 * A rocket without a fire pin cannot be launched. Fire pins are limited to GPIO 2, 4, 13, 14, 15, 16, 17 and cannot be shared.
 

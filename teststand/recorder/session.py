@@ -95,7 +95,7 @@ class Recorder:
             self._stop_timer = None
 
     # ---------- launch hooks ----------
-    def on_countdown(self, pad: int, t_zero: float) -> None:
+    def on_countdown(self, t_zero: float) -> None:
         if self.cfg["auto_record"]:
             self.start("countdown")
         else:
@@ -106,13 +106,16 @@ class Recorder:
         if self.cfg["auto_record"]:
             self.start("launch")  # no-op if already running
         with self._lock:
+            self._cancel_timer()   # keep recording until the whole sequence is over
             if self.session:
                 self.launches.append((pad, t))
-        if self.cfg["auto_record"]:
-            self.stop_after(self.cfg["auto_stop_after_fire_s"], "auto stop after launch")
 
     def on_safe(self, reason: str) -> None:
-        if self.cfg["auto_record"] and self.active and not self.launches and reason != "disarmed":
+        if not (self.cfg["auto_record"] and self.active):
+            return
+        if self.launches:
+            self.stop_after(self.cfg["auto_stop_after_fire_s"], "auto stop after launch")
+        elif reason != "disarmed":
             self.stop_after(5, f"abort: {reason}")
 
     # ---------- data path ----------

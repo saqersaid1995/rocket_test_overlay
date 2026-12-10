@@ -13,11 +13,11 @@
     el.className = "pill " + (cls || "");
     el.innerHTML = `<span>${label}</span><b>${value}</b>`;
   };
-  status.ignClass = (st) => ({ SAFE: "ok", ARMED: "warn", COUNTDOWN: "fire", FIRING: "fire", TEST: "info" }[st] || "bad");
+  status.ignClass = (st) => ({ SAFE: "ok", ARMED: "warn", COUNTDOWN: "fire", LAUNCHING: "fire", TEST: "info" }[st] || "bad");
   status.mode = (ign) => ign.physical ? "Live relay" : "Simulation";
   status.announce = (st, ign) => {
     if (st === lastIgn) return;
-    const words = { SAFE: "Launch control safe", ARMED: "Launch control armed", COUNTDOWN: "Countdown started", FIRING: "Liftoff", TEST: "Relay test" };
+    const words = { SAFE: "Launch control safe", ARMED: "Launch control armed", COUNTDOWN: "Countdown started", LAUNCHING: "Launching", TEST: "Relay test" };
     if (lastIgn !== null && $("sr-live")) $("sr-live").textContent = words[st] || st;
     lastIgn = st;
   };
@@ -51,21 +51,21 @@
     document.body.dataset.state = st;
     status.announce(st, ign);
     if (st === "COUNTDOWN" && ign.t_minus !== null) countdownEnd = performance.now() + ign.t_minus * 1000;
-    else if (st !== "FIRING") countdownEnd = null;
+    else countdownEnd = null;
     const bar = $("statebar");
     bar.hidden = st === "SAFE";
     bar.className = "statebar " + status.ignClass(st);
     $("sb-state").textContent = st;
     $("sb-detail").textContent = st === "ARMED" && ign.arm_remaining_s !== null
       ? `${status.mode(ign)}. Auto-disarm in ${ign.arm_remaining_s} s.` : status.mode(ign);
-    if (st === "FIRING") status.flash("LIFTOFF", "fire"); else status.clearFx();
+    status.clearFx();
   }
 
   function frame() {
     $("clock").textContent = new Date().toLocaleTimeString([], { hour12: false });
     const txt = countdownEnd !== null
       ? ((countdownEnd - performance.now()) / 1000 > 0 ? "T-" + ((countdownEnd - performance.now()) / 1000).toFixed(1) : "T+0")
-      : state && state.ignition.state === "FIRING" ? "LIFTOFF" : "";
+      : state && state.ignition.state === "LAUNCHING" ? "LAUNCH" : "";
     $("tminus").textContent = txt;
     if (countdownEnd !== null) $("sb-detail").textContent = txt;
     requestAnimationFrame(frame);

@@ -19,17 +19,20 @@ ignition:
   device_id: PT-01
   countdown_s: 10
   pulse_ms: 1000             # igniter on-time (max 3000, also capped in firmware)
-  hold_to_start_s: 1.5       # LAUNCH must be held this long
+  hold_to_start_s: 1.5       # LAUNCH must be held this long (one button for the whole sequence)
   arm_timeout_s: 300         # ARMED with no action -> back to SAFE
   require_link: true         # cannot ARM, and auto-ABORT, without the ESP32 connected
   relay_test_ms: 300         # relay test click length (one relay at a time, max 1000)
 
 launch:
-  pads:                      # pin = ESP32 GPIO of that rocket's fire relay, -1 = not wired
-    - {name: Rocket 1, pin: 15}     # allowed: 2, 4, 13, 14, 15, 16, 17
-    - {name: Rocket 2, pin: -1}
-    - {name: Rocket 3, pin: -1}
-    - {name: Rocket 4, pin: -1}
+  # One LAUNCH button: countdown, then each rocket fires at T+delay_s.
+  # pin = ESP32 GPIO of that rocket's fire relay (2, 4, 13, 14, 15, 16, 17), -1 = not wired.
+  # Leave at least pulse_ms + 0.5 s between two rockets.
+  pads:
+    - {name: Rocket 1, pin: 15, delay_s: 0}
+    - {name: Rocket 2, pin: -1, delay_s: 5}
+    - {name: Rocket 3, pin: -1, delay_s: 10}
+    - {name: Rocket 4, pin: -1, delay_s: 15}
 
 audience:
   title: STELLAR KINETICS — LAUNCH

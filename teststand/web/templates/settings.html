@@ -52,8 +52,9 @@
     <section class="tab" id="tab-launch" hidden>
       <div class="tab-h"><h1>Launch</h1></div>
       <h2 class="sub-h">Rockets</h2>
-      <p class="lead">Each rocket has its own fire relay on the ESP32. Choose the GPIO its relay is wired to.
-        A rocket without a pin cannot be launched. The pins are sent to the ESP32 when it connects.</p>
+      <p class="lead">One LAUNCH button starts the countdown; at T-0 the rockets fire one after another, each at its own time.
+        Choose the GPIO each rocket's relay is wired to and when it fires after T-0 (Rocket 1 usually at T+0).
+        A rocket without a pin is left out. Leave at least the igniter pulse + 0.5 s between two rockets.</p>
       <div class="pads-form" id="pads-form"></div>
       <h2 class="sub-h">Sequence</h2>
       <div class="form">

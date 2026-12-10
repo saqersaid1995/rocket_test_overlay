@@ -318,12 +318,14 @@
       `<label>Name<input data-p="name" maxlength="24" value="${esc(p.name)}"></label>` +
       `<label>Fire relay pin<select data-p="pin">` +
       pins.map((g) => `<option value="${g}"${g === p.pin ? " selected" : ""}>${g < 0 ? "Not wired" : "GPIO " + g}</option>`).join("") +
-      `</select></label></div>`).join("");
+      `</select></label>` +
+      `<label>Fires at T+ (seconds)<input data-p="delay_s" type="number" min="0" max="600" step="0.1" value="${esc(p.delay_s ?? 0)}"></label></div>`).join("");
   }
   function collectPads() {
     return { pads: [...document.querySelectorAll("#pads-form .pad-row")].map((r) => ({
       name: r.querySelector('[data-p="name"]').value.trim(),
       pin: +r.querySelector('[data-p="pin"]').value,
+      delay_s: r.querySelector('[data-p="delay_s"]').value,
     })) };
   }
   async function audienceUrls() {

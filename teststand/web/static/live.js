@@ -5,7 +5,8 @@
   const $ = (id) => document.getElementById(id);
   const escH = (t) => String(t ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
   const mmss = (sec) => { sec = Math.max(0, sec | 0); return String(Math.floor(sec / 60)).padStart(2, "0") + ":" + String(sec % 60).padStart(2, "0"); };
-  let s = null, fails = 0, countdownEnd = null, clockOffset = 0, lastLaunch = null;
+  let s = null, fails = 0, countdownEnd = null, clockOffset = 0, launchCount = 0, flashUntil = 0;
+  const tplus = (d) => "T+" + (Math.round(d * 10) / 10).toString().replace(/\.0$/, "") + " s";
 
   async function poll() {
     try {
@@ -27,9 +28,9 @@
     Program.render($("program"), s.layout, s.cameras, false);
     if (s.state === "COUNTDOWN" && s.t_minus !== null) countdownEnd = performance.now() + s.t_minus * 1000;
     else countdownEnd = null;
-    let newest = null;
-    s.pads.forEach((p) => p.launches.forEach((t) => { if (!newest || t > newest.t) newest = { name: p.name, t }; }));
-    lastLaunch = newest;
+    const launched = s.pads.filter((p) => p.launches.length).length;
+    if (launched > launchCount) flashUntil = performance.now() + 1500;
+    launchCount = launched;
     const ol = $("padstrip");
     const key = s.pads.map((p) => p.name).join("|");
     if (ol.dataset.key !== key) {
@@ -40,24 +41,25 @@
     s.pads.forEach((p, i) => {
       const li = ol.children[i];
       li.dataset.status = p.status;
-      li.querySelector(".ps-s").textContent = { READY: s.state === "SAFE" ? "Standby" : "Go", "NO PIN": "Standby", COUNTDOWN: "Countdown", FIRING: "Liftoff", LAUNCHED: "Launched" }[p.status] || p.status;
+      li.querySelector(".ps-s").textContent = p.status === "LAUNCHED" ? "Launched" : p.status === "NO PIN" ? "Standby"
+        : p.status === "NEXT" ? `Next · ${tplus(p.delay_s)}` : s.state === "SAFE" ? "Standby" : tplus(p.delay_s);
     });
   }
 
   function frame() {
     $("clock").textContent = new Date().toLocaleTimeString([], { hour12: false });
     if (s) {
-      const pad = s.pad !== null && s.pads[s.pad] ? s.pads[s.pad].name : "";
+      const now = Date.now() / 1000 + clockOffset;
+      document.body.classList.toggle("flash", performance.now() < flashUntil);
       if (countdownEnd !== null) {
         const left = (countdownEnd - performance.now()) / 1000;
         $("countdown").textContent = left > 0 ? "T−" + mmss(Math.ceil(left)) : "T+00:00";
-        $("t-label").textContent = `${pad} · T-minus`;
-      } else if (s.state === "FIRING") {
-        $("countdown").textContent = "LIFTOFF";
-        $("t-label").textContent = pad;
-      } else if (lastLaunch) {
-        $("countdown").textContent = "T+" + mmss(Date.now() / 1000 + clockOffset - lastLaunch.t);
-        $("t-label").textContent = `${lastLaunch.name} · Mission time`;
+        $("t-label").textContent = "T-minus";
+      } else if (s.t_zero && (s.state === "LAUNCHING" || launchCount)) {
+        $("countdown").textContent = "T+" + mmss(Math.max(0, now - s.t_zero));
+        const next = s.pad !== null ? s.pads[s.pad] : null;
+        $("t-label").textContent = performance.now() < flashUntil ? "Liftoff"
+          : next ? `Next · ${next.name}` : "Mission time";
       } else {
         $("countdown").textContent = "T−" + mmss(s.countdown_s);
         $("t-label").textContent = s.state === "SAFE" ? "Standing by" : "Launch sequence armed";

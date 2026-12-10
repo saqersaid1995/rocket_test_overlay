@@ -34,11 +34,13 @@ DEFAULTS: dict = {
         "relay_test_ms": 300,         # relay test click length (max 1000)
     },
     "launch": {
-        "pads": [                     # pin = ESP32 GPIO of that rocket's fire relay, -1 = not wired
-            {"name": "Rocket 1", "pin": 15},
-            {"name": "Rocket 2", "pin": -1},
-            {"name": "Rocket 3", "pin": -1},
-            {"name": "Rocket 4", "pin": -1},
+        # pin = ESP32 GPIO of that rocket's fire relay (-1 = not wired)
+        # delay_s = when it fires after T-0 (one LAUNCH button fires them all in order)
+        "pads": [
+            {"name": "Rocket 1", "pin": 15, "delay_s": 0},
+            {"name": "Rocket 2", "pin": -1, "delay_s": 5},
+            {"name": "Rocket 3", "pin": -1, "delay_s": 10},
+            {"name": "Rocket 4", "pin": -1, "delay_s": 15},
         ],
     },
     "audience": {
@@ -100,7 +102,16 @@ def validate(data: dict) -> dict:
         if pin >= 0 and pin in used:
             raise ValueError(f"Launch: GPIO {pin} is used by two rockets")
         used.add(pin)
-        clean.append({"name": name, "pin": pin})
+        delay = float(pad.get("delay_s") if pad.get("delay_s") not in (None, "") else 5 * i)
+        if not 0 <= delay <= 600:
+            raise ValueError(f"Launch: {name} must fire between T+0 and T+600 s")
+        clean.append({"name": name, "pin": pin, "delay_s": round(delay, 2)})
+    gap = int(cfg["ignition"]["pulse_ms"]) / 1000 + 0.5     # one relay pulse at a time
+    times = sorted((p["delay_s"], p["name"]) for p in clean)
+    for (t1, n1), (t2, n2) in zip(times, times[1:]):
+        if t2 - t1 < gap:
+            raise ValueError(f"Launch: {n1} (T+{t1:g}) and {n2} (T+{t2:g}) are too close — "
+                             f"leave at least {gap:g} s between rockets (igniter pulse + 0.5 s)")
     cfg["launch"]["pads"] = clean
     port = int(cfg["telemetry"]["listen_port"])
     if not 0 <= port <= 65535:   # 0 = any free port (tests)

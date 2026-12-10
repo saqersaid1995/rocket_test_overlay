@@ -122,8 +122,10 @@ def register(app, system) -> None:
                 pads = []
                 for i, raw in enumerate((body["launch"] or {}).get("pads") or []):
                     pin = raw.get("pin")
+                    delay = raw.get("delay_s")
                     pads.append({"name": str(raw.get("name") or f"Rocket {i + 1}").strip()[:24],
-                                 "pin": int(pin) if pin not in (None, "") else -1})
+                                 "pin": int(pin) if pin not in (None, "") else -1,
+                                 "delay_s": float(delay) if delay not in (None, "") else 5 * i})
                 user["launch"] = {"pads": pads}
             validate(user)
         except (ValueError, TypeError) as exc:

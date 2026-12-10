@@ -76,11 +76,14 @@
         <div><dt>Igniter pulse</dt><dd id="kv-pulse">–</dd></div>
       </dl>
       <p class="ign-hw" id="ign-hw"></p>
-      <button class="arm-btn" id="btn-arm">ARM</button>
+      <div class="ign-buttons">
+        <button class="arm" id="btn-arm">ARM</button>
+        <button class="start" id="btn-launch"><span class="hold" id="hold-fill"></span><span class="lbl" id="launch-lbl">Hold to launch</span></button>
+      </div>
     </section>
 
     <section class="pads-wrap">
-      <div class="r-h"><span>Rockets</span><span id="pins-state"></span></div>
+      <div class="r-h"><span>Launch sequence</span><span id="pins-state"></span></div>
       <ol class="pads" id="pads"></ol>
       <button class="abort" id="btn-abort" title="Esc always aborts. Space aborts when no button is selected.">ABORT<small>Esc</small></button>
       <p class="ign-note" id="ign-note"></p>
@@ -89,7 +92,6 @@
         <div class="relaytest" id="relaytest"></div>
         <div class="relaytest">
           <button class="small" id="btn-sync">Send pins to ESP32</button>
-          <button class="small ghost" id="btn-reset">Reset board</button>
         </div>
         <p class="small muted" id="relay-note">Relay tests only when SAFE. Use an LED, not an igniter.</p>
       </details>
@@ -118,7 +120,7 @@
     <ul class="facts" id="arm-facts"></ul>
     <p class="m-sub">Confirm each item.</p>
     <label class="tick"><input type="checkbox" class="chk"> Launch area is clear of all personnel</label>
-    <label class="tick"><input type="checkbox" class="chk"> Rockets on the pads and igniters connected</label>
+    <label class="tick"><input type="checkbox" class="chk"> Rockets on the pads, igniters connected, sequence times checked</label>
     <label class="tick"><input type="checkbox" class="chk"> Cameras checked and audience screen ready</label>
     <div class="row end"><button id="arm-cancel">Cancel</button><button class="arm" id="arm-confirm" disabled>ARM</button></div>
   </div>
