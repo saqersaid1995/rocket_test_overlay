@@ -21,7 +21,7 @@ import socket
 import threading
 import time
 
-from flask import Flask, Response, abort, jsonify, render_template, request
+from flask import Flask, Response, abort, jsonify, render_template, request, send_file
 
 from .. import events, updater
 from ..config import planned_epoch
@@ -50,7 +50,7 @@ def create_app(system) -> Flask:
         return jsonify(ok=False, error=message), code
 
     # ----- who may do what -----
-    REMOTE_OK = ("/live", "/api/live", "/camera/", "/static/", "/favicon.ico")
+    REMOTE_OK = ("/live", "/api/live", "/camera/", "/media/", "/static/", "/favicon.ico")
 
     def _is_local(addr: str | None) -> bool:
         try:
@@ -115,6 +115,7 @@ def create_app(system) -> Flask:
             "layout": system.layout.snapshot(),
             "cameras": [{k: c.get(k) for k in ("id", "name", "status", "mime")} for c in system.cameras.snapshot()],
             "recording": system.recorder.active,
+            "screen": {k: v for k, v in system.screen.snapshot().items() if k != "files"},
         }
 
     @app.get("/api/live")
@@ -132,6 +133,7 @@ def create_app(system) -> Flask:
             recorder=system.recorder.snapshot(),
             cameras=system.cameras.snapshot(),
             layout=system.layout.snapshot(),
+            screen=system.screen.snapshot(),
             planned_t=planned_epoch(system.cfg),
             hardware=system.hardware.summary(),
             audience_urls=audience_urls(),
@@ -175,6 +177,45 @@ def create_app(system) -> Flask:
         except ValueError as exc:
             return fail(str(exc), 400)
         return ok(layout=snap)
+
+    # ----- audience screen: live cameras or video clips -----
+    @app.post("/api/screen")
+    def screen_set():
+        body = request.get_json(silent=True) or {}
+        try:
+            snap = system.screen.set(body.get("source"), body.get("playlist"), body.get("order"))
+        except ValueError as exc:
+            return fail(str(exc), 400)
+        if "source" in body:
+            events.log("SCREEN", "Audience screen: " + ("LIVE cameras" if snap["source"] == "live" else "video clips"))
+        return ok(screen=snap)
+
+    @app.post("/api/media/upload")
+    def media_upload():
+        files = request.files.getlist("file")
+        if not files:
+            return fail("No video chosen", 400)
+        added = []
+        try:
+            for f in files:
+                added.append(system.screen.add(f.filename or "clip.mp4", f.save))
+        except ValueError as exc:
+            return fail(str(exc), 400)
+        events.log("SCREEN", "Video added: " + ", ".join(added))
+        return ok(added=added, screen=system.screen.snapshot())
+
+    @app.post("/api/media/remove")
+    def media_remove():
+        name = str((request.get_json(silent=True) or {}).get("name") or "")
+        system.screen.remove(name)
+        return ok(screen=system.screen.snapshot())
+
+    @app.get("/media/<path:name>")
+    def media_file(name: str):
+        p = system.screen.file_path(name)
+        if not p:
+            abort(404)
+        return send_file(p, conditional=True, max_age=0)
 
     # ----- recording -----
     @app.post("/api/record/<action>")

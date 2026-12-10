@@ -97,6 +97,19 @@
       </details>
     </section>
 
+    <section class="screen-ctl">
+      <div class="r-h"><span>Audience screen</span><span id="scr-now"></span></div>
+      <div class="scr-src">
+        <button id="scr-clips" data-src="clips">Videos</button>
+        <button id="scr-live" data-src="live"><span class="dot"></span>Live</button>
+      </div>
+      <ul class="clips" id="clips"></ul>
+      <div class="rec-row">
+        <label class="button small" id="clip-add">Add videos<input type="file" id="clip-file" accept="video/mp4,video/webm,video/quicktime,.mp4,.m4v,.webm,.mov" multiple hidden></label>
+        <span id="clip-note" class="small muted"></span>
+      </div>
+    </section>
+
     <section class="recording log">
       <div class="r-h"><span>Recording</span><span id="rec-session"></span></div>
       <div class="rec-row"><span class="rec-dot" aria-hidden="true"></span><span id="rec-detail">Starts by itself at countdown.</span><span class="grow"></span><button class="small" id="btn-rec">Start</button></div>

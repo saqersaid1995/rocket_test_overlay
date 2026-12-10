@@ -209,3 +209,26 @@ body.recording .rec-dot{background:var(--stop);animation:armed 1.2s ease-in-out 
   .live-lower .padstrip{grid-template-columns:repeat(2,minmax(0,1fr))}
 }
 @media (max-width: 700px){.live-full{bottom:auto;top:64px}}
+
+/* audience screen: videos or live */
+.scr-src{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:12px}
+.scr-src button{height:44px;letter-spacing:.24em;color:var(--muted);display:flex;align-items:center;justify-content:center;gap:8px}
+.scr-src button .dot{width:8px;height:8px;border-radius:50%;background:currentColor}
+.scr-src button.on{background:#fff;color:#000;border-color:#fff}
+.scr-src #scr-live.on{background:var(--stop);border-color:var(--stop);color:#fff}
+.r-h .livet{color:#ff6b72}
+.clips{list-style:none;margin:0 0 12px;padding:0;display:grid;gap:2px}
+.clips li{display:flex;align-items:center;gap:6px;font-size:13px;padding:6px 0;border-bottom:1px solid var(--hair)}
+.clips li.empty{color:var(--muted);border:0}
+.clips label{display:flex;align-items:center;gap:9px;flex:1;min-width:0;cursor:pointer}
+.clips input[type=checkbox]{width:16px;height:16px;margin:0;accent-color:#fff}
+.clips .cn{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.clips .cs{color:var(--muted);font-size:11.5px;white-space:nowrap}
+.clips .textbtn{padding:0 5px;min-width:22px}
+.clips .textbtn:disabled{opacity:.25}
+label.button{display:inline-flex;height:30px;align-items:center;font:500 11.5px var(--sans);letter-spacing:.14em;text-transform:uppercase;border:1px solid var(--hair-3);border-radius:2px;padding:0 12px;cursor:pointer;color:#fff}
+label.button:hover{background:rgba(255,255,255,.08)}
+/* audience page: video clips instead of the cameras */
+.reel{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;background:#000;z-index:1;opacity:0;pointer-events:none;transition:opacity .5s}
+.live-page.clips .reel{opacity:1}
+.live-page.clips .live-lower,.live-page.clips .live-badge{visibility:hidden}

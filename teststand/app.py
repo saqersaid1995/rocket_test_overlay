@@ -52,6 +52,8 @@ class System:
         from .layout import Layout
         self.layout = Layout(data_dir / "layout.json",
                              lambda: [c["id"] for c in self.cameras.snapshot() if c.get("status") != "DISABLED"])
+        from .screen import Screen
+        self.screen = Screen(data_dir)
 
     def start(self) -> None:
         self.hub.start()

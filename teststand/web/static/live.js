@@ -34,6 +34,7 @@
     document.body.dataset.state = s.state;
     if ($("title").textContent !== s.title) { $("title").textContent = s.title; document.title = s.title; }
     Program.render($("program"), s.layout, s.cameras, false);
+    renderReel(s.screen);
     if (s.state === "COUNTDOWN" && s.t_minus !== null) countdownEnd = performance.now() + s.t_minus * 1000;
     else countdownEnd = null;
     const launched = s.pads.filter((p) => p.launches.length).length;
@@ -81,6 +82,33 @@
     }
     requestAnimationFrame(frame);
   }
+
+  // video clips chosen on the console, in a loop, until the operator goes LIVE
+  const reel = $("reel");
+  let reelList = [], reelKey = "", reelIdx = 0;
+  const tryPlay = () => reel.play().catch(() => { reel.muted = true; reel.play().catch(() => {}); });
+  function playIdx() {
+    if (!reelList.length) return;
+    reelIdx %= reelList.length;
+    reel.loop = reelList.length === 1;
+    reel.src = "/media/" + encodeURIComponent(reelList[reelIdx]);
+    tryPlay();
+  }
+  function renderReel(sc) {
+    const on = !!(sc && sc.source === "clips" && sc.playlist.length);
+    document.body.classList.toggle("clips", on);
+    if (!on) {
+      if (reelKey) { reel.pause(); reel.removeAttribute("src"); reel.load(); reelKey = ""; }
+      return;
+    }
+    const key = sc.playlist.join("\n");
+    if (key !== reelKey) { reelKey = key; reelList = sc.playlist.slice(); reelIdx = 0; playIdx(); }
+    else if (reel.paused && !reel.ended && reel.readyState > 2) tryPlay();
+  }
+  reel.addEventListener("ended", () => { reelIdx++; playIdx(); });
+  reel.addEventListener("error", () => { if (reelKey) setTimeout(() => { reelIdx++; playIdx(); }, 1000); });
+  // browsers start a video muted until someone clicks the page once
+  document.addEventListener("click", () => { reel.muted = false; });
 
   // full screen + hide the pointer when idle
   const full = () => (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen()).catch(() => {});

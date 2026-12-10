@@ -72,6 +72,7 @@
     $("rec-flag").hidden = !rec.active;
     if (rec.active) $("rec-time").textContent = mmss(rec.elapsed_s);
     renderAudience(s.audience_urls || []);
+    renderScreen(s.screen);
     $("link-detail").textContent = t.port_error ? t.port_error
       : t.link === "OFFLINE" ? `Waiting for the ESP32 (this PC listens on port ${t.port}).` : "";
 
@@ -378,6 +379,63 @@
     if (lower) lower.classList.toggle("gone", !show);
     requestAnimationFrame(frame);
   }
+
+  // ---------------- audience screen: videos or live ----------------
+  let scrKey = "";
+  const mb = (n) => n >= 1e9 ? (n / 1e9).toFixed(1) + " GB" : Math.max(1, Math.round(n / 1e6)) + " MB";
+  function renderScreen(sc) {
+    if (!sc) return;
+    $("scr-clips").classList.toggle("on", sc.source === "clips");
+    $("scr-live").classList.toggle("on", sc.source === "live");
+    $("scr-now").textContent = sc.source === "live" ? "On air: live" : sc.playlist.length ? `On air: ${sc.playlist.length} video${sc.playlist.length > 1 ? "s" : ""} · loop` : "No video ticked";
+    $("scr-now").className = sc.source === "live" ? "livet" : "";
+    const key = JSON.stringify(sc.files);
+    if (key === scrKey) return;
+    scrKey = key;
+    $("clips").innerHTML = sc.files.length ? sc.files.map((f, i) =>
+      `<li data-name="${escH(f.name)}"><label><input type="checkbox" data-c="on"${f.on ? " checked" : ""}><span class="cn">${escH(f.name)}</span></label>` +
+      `<span class="cs">${mb(f.size)}</span>` +
+      `<button class="textbtn" data-c="up" title="Move up"${i ? "" : " disabled"}>↑</button>` +
+      `<button class="textbtn" data-c="down" title="Move down"${i < sc.files.length - 1 ? "" : " disabled"}>↓</button>` +
+      `<button class="textbtn" data-c="del" title="Remove from this PC">✕</button></li>`).join("")
+      : `<li class="empty">No videos yet. Add MP4 videos from this PC.</li>`;
+  }
+  const clipNames = () => [...$("clips").querySelectorAll("li[data-name]")].map((li) => li.dataset.name);
+  $("scr-clips").addEventListener("click", () => api("/api/screen", { source: "clips" }));
+  $("scr-live").addEventListener("click", () => api("/api/screen", { source: "live" }));
+  $("clips").addEventListener("change", (e) => {
+    if (e.target.dataset.c !== "on") return;
+    api("/api/screen", { playlist: [...$("clips").querySelectorAll("li[data-name]")].filter((li) => li.querySelector("input").checked).map((li) => li.dataset.name) });
+  });
+  $("clips").addEventListener("click", (e) => {
+    const b = e.target.closest("button"); if (!b) return;
+    const name = b.closest("li").dataset.name, names = clipNames(), i = names.indexOf(name);
+    if (b.dataset.c === "del") {
+      if (confirmDel !== name) { confirmDel = name; b.textContent = "Remove?"; setTimeout(() => { confirmDel = null; scrKey = ""; }, 3000); return; }
+      confirmDel = null; api("/api/media/remove", { name });
+    } else {
+      const j = b.dataset.c === "up" ? i - 1 : i + 1;
+      [names[i], names[j]] = [names[j], names[i]];
+      api("/api/screen", { order: names });
+    }
+  });
+  let confirmDel = null;
+  $("clip-file").addEventListener("change", () => {
+    const files = [...$("clip-file").files];
+    if (!files.length) return;
+    const fd = new FormData();
+    files.forEach((f) => fd.append("file", f));
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", "/api/media/upload");
+    xhr.upload.onprogress = (e) => { if (e.lengthComputable) $("clip-note").textContent = `Copying… ${Math.round(e.loaded / e.total * 100)}%`; };
+    xhr.onload = () => {
+      let j = {}; try { j = JSON.parse(xhr.responseText); } catch (e) { /* */ }
+      $("clip-note").textContent = j.ok ? "" : (j.error || "Could not add the video");
+      $("clip-file").value = "";
+    };
+    xhr.onerror = () => { $("clip-note").textContent = "Server not reachable"; };
+    xhr.send(fd);
+  });
 
   // ---------------- ARM ----------------
   const armModal = $("arm-modal"), checks = armModal.querySelectorAll(".chk");

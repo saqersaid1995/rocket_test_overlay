@@ -283,6 +283,38 @@ def test_other_devices_get_the_audience_screen_only(tmp_path):
     assert system.ignition.state == "SAFE"
 
 
+def test_audience_screen_videos_then_live(tmp_path):
+    import io
+    system, _ = _system(tmp_path)
+    from teststand.web.server import create_app
+    client = create_app(system).test_client()
+    remote = {"REMOTE_ADDR": "192.168.1.77"}
+    up = lambda name, data=b"\x00" * 1000: client.post("/api/media/upload", data={"file": (io.BytesIO(data), name)},
+                                                        content_type="multipart/form-data")
+    assert up("intro.mp4").get_json()["added"] == ["intro.mp4"]
+    assert up("intro.mp4").get_json()["added"] == ["intro (2).mp4"]
+    assert up("notes.txt").status_code == 400
+    assert up("../../evil.mp4").get_json()["added"] == ["evil.mp4"]
+    assert not (tmp_path / "evil.mp4").exists()
+    sc = client.post("/api/screen", json={"source": "clips", "playlist": ["intro.mp4", "evil.mp4"]}).get_json()["screen"]
+    assert sc["source"] == "clips" and sc["playlist"] == ["intro.mp4", "evil.mp4"]
+    sc = client.post("/api/screen", json={"order": ["evil.mp4", "intro (2).mp4", "intro.mp4"]}).get_json()["screen"]
+    assert sc["playlist"] == ["evil.mp4", "intro.mp4"]
+    live = client.get("/api/live", environ_base=remote).get_json()
+    assert live["screen"]["source"] == "clips" and live["screen"]["playlist"] == ["evil.mp4", "intro.mp4"]
+    r = client.get("/media/intro.mp4", environ_base=remote, headers={"Range": "bytes=0-99"})
+    assert r.status_code == 206 and len(r.data) == 100
+    assert client.get("/media/..%2Fconfig.yaml", environ_base=remote).status_code == 404
+    for path in ("/api/screen", "/api/media/upload", "/api/media/remove"):
+        assert client.post(path, json={}, environ_base=remote).status_code == 403, path
+    client.post("/api/media/remove", json={"name": "evil.mp4"})
+    from teststand.screen import Screen
+    again = Screen(tmp_path)          # kept after a restart
+    assert again.source == "clips" and again.snapshot()["playlist"] == ["intro.mp4"]
+    assert client.post("/api/screen", json={"source": "live"}).get_json()["screen"]["source"] == "live"
+    system.stop()
+
+
 def test_layout_is_shared_and_kept(tmp_path):
     from teststand.layout import Layout
     ids = ["a", "b", "c"]
